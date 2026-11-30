@@ -59,7 +59,7 @@ type shareRoot struct {
 }
 
 func newShareHandler(values []string, index bool, upload shareUploadOptions, auth *shareBasicAuth) (http.Handler, error) {
-	if upload.maxBytes < 0 || (upload.overwrite && !upload.enabled) {
+	if upload.maxBytes < 0 || ((upload.overwrite || upload.auth != nil) && !upload.enabled) {
 		return nil, errors.New("invalid share upload options")
 	}
 	roots := make(map[string]shareRoot, len(values))
@@ -110,7 +110,11 @@ func newShareHandler(values []string, index bool, upload shareUploadOptions, aut
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if auth != nil && !auth.accepts(r) {
+		requiredAuth := auth
+		if r.Method == http.MethodPut && upload.auth != nil {
+			requiredAuth = upload.auth
+		}
+		if requiredAuth != nil && !requiredAuth.accepts(r) {
 			w.Header().Set("WWW-Authenticate", network.ShareBasicChallenge)
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return

@@ -17,6 +17,7 @@ type shareUploadOptions struct {
 	enabled   bool
 	overwrite bool
 	maxBytes  int64
+	auth      *shareBasicAuth
 }
 
 func serveShareUpload(w http.ResponseWriter, r *http.Request, roots map[string]shareRoot, commit *sync.Mutex, overwrite bool) {

@@ -390,7 +390,7 @@ Hub 确认注册后，命令为每个 `--share` 输出一个链接，格式如�
 | --- | --- |
 | 下载基址 | 优先使用 Hub 的 `share_public_url`，例如 `https://a.abc.com/wh/fs`。未设置时，以 `--server` 的主机、端口和部署前缀为基础，将 `wss` 转为 `https`（`ws` 转为 `http`），再接上 Hub 的 `share_prefix`。 |
 | 节点 ID | Agent 的 `--id`。Hub 在该节点的连接下验证链接 ID 并转发请求。 |
-| 链接 ID | 默认由 Agent 生成。未启用 Basic Auth 时，每个共享名有自己的随机访问凭证。启用 Basic Auth 时，本次进程的共享项使用同一个随机 ID，下载时还须验证账号密码。用 `--share-link-id` 指定该段，显式传空字符串时省略整段。 |
+| 链接 ID | 默认由 Agent 生成。未启用 Basic Auth 时，每个共享名有自己的随机访问凭证。启用下载或独立上传 Basic Auth 时，本次进程的共享项使用同一个随机 ID；只有配置了下载 Basic Auth，下载才须额外验证账号密码。用 `--share-link-id` 指定该段，显式传空字符串时省略整段。 |
 | 共享名 | `--share 名称=本地路径` 中的名称。每次访问都需指定共享名。开启 `--share-index` 后，可在各共享目录内浏览索引。 |
 | 目录内路径 | 下载目录中的文件时，追加相对路径，例如 `/releases/app.zip`。路径中的空格等字符须进行 URL 编码，例如空格写成 `%20`。 |
 
@@ -470,7 +470,9 @@ curl --fail --user team --upload-file ./local.zip "$DIST_URL/app.zip"
 
 迁移旧用法：此前 `--share-upload` 自带覆盖能力，现在需要显式增加 `--share-upload-overwrite`；上传超过 512 MiB 时需调整大小上限。
 
-开启上传后，已获得链接访问权限的接收者也拥有对应上传权限；只有另外开启覆盖，才拥有覆盖权限。本轮没有增加独立的上传身份或只写账号。可用 `--share-basic-auth-file` 为链接增加账号密码验证，尤其是使用自定义或空链接 ID 时。HTTPS 上传受 Hub 的 `request_timeout` 和反向代理的请求体大小、传输时限配置约束。使用 Nginx 时，可在分享路径上按需设置 `client_max_body_size` 和 `proxy_request_buffering off`。
+默认上传沿用分享访问凭证；可增加 `--share-upload-basic-auth-file ./upload.auth` 单独指定上传凭证，格式同样为一行 `用户名:密码`，必须配合 `--share-upload`。设置后 PUT 仅接受上传凭证；使用不同的读写凭证时，下载凭证不能用于上传。GET/HEAD 仍按原下载策略认证。上传凭证不会额外授予受保护文件的下载权限；如果下载未配置认证，知道分享链接仍可下载。覆盖权限继续由 `--share-upload-overwrite` 单独控制。凭证文件在启动时读取，修改后需重启临时 Agent；显式传入空路径、文件不可读或内容无效均拒绝启动，不回退为匿名上传。
+
+例如在上一条启动命令中增加 `--share-upload-basic-auth-file ./upload.auth`，下载继续使用 share.auth，上传的 curl 改用 upload.auth 中的账号。上传身份对本进程所有共享项生效，不提供多用户或按文件授权。可用 `--share-basic-auth-file` 为链接增加账号密码验证，尤其是使用自定义或空链接 ID 时。HTTPS 上传受 Hub 的 `request_timeout` 和反向代理的请求体大小、传输时限配置约束。使用 Nginx 时，可在分享路径上按需设置 `client_max_body_size` 和 `proxy_request_buffering off`。
 
 ### 通过 Hub 连接普通 TCP 服务
 

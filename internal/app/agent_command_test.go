@@ -104,11 +104,28 @@ func TestTemporaryAgentUploadOptionValidation(t *testing.T) {
 		{"--share-upload-overwrite"},
 		{"--share-upload-max-size", "0"},
 		{"--share-upload", "--share-upload-max-size", "-1"},
+		{"--share-upload-basic-auth-file", "unused"},
+		{"--share-upload", "--share-upload-basic-auth-file", ""},
 	} {
 		var stderr bytes.Buffer
 		code := runAgentCommand(args, io.Discard, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "share-upload options require") {
 			t.Fatalf("args=%v code=%d stderr=%s", args, code, &stderr)
+		}
+	}
+}
+
+func TestTemporaryAgentRejectsInvalidUploadCredentials(t *testing.T) {
+	dir := t.TempDir()
+	invalid := filepath.Join(dir, "invalid.auth")
+	if err := os.WriteFile(invalid, []byte("private-invalid-credential"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{invalid, filepath.Join(dir, "missing.auth")} {
+		var stderr bytes.Buffer
+		code := runAgentCommand([]string{"--share-upload", "--share", "dir=" + dir, "--share-upload-basic-auth-file", file}, io.Discard, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "share Basic Auth") || strings.Contains(stderr.String(), "private-invalid-credential") {
+			t.Fatalf("code=%d stderr=%s", code, &stderr)
 		}
 	}
 }
@@ -132,6 +149,10 @@ hub:
       allow: [temp/files]
     - id: other
       token_env: NETWORK_CLI_TEST_OTHER_TOKEN
+      services: [files]
+      allow_share_links: true
+    - id: upload-only
+      token_env: NETWORK_CLI_TEST_UPLOAD_TOKEN
       services: [files]
       allow_share_links: true
 `
@@ -173,7 +194,8 @@ hub:
 	env := append(webhookEnv(),
 		"NETWORK_CLI_TEST_TOKEN="+strings.Repeat("s", 64),
 		"NETWORK_CLI_TEST_OPS_TOKEN="+strings.Repeat("o", 64),
-		"NETWORK_CLI_TEST_OTHER_TOKEN="+strings.Repeat("a", 64))
+		"NETWORK_CLI_TEST_OTHER_TOKEN="+strings.Repeat("a", 64),
+		"NETWORK_CLI_TEST_UPLOAD_TOKEN="+strings.Repeat("u", 64))
 	start := func(output io.Writer, args ...string) *exec.Cmd {
 		cmd := exec.Command(binary, args...)
 		cmd.Env = env
@@ -326,9 +348,13 @@ hub:
 		t.Fatal(err)
 	}
 	defer basicOutput.Close()
+	uploadAuthFile := filepath.Join(dir, "upload.auth")
+	if err := os.WriteFile(uploadAuthFile, []byte("team:upload-password"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	start(basicOutput, "agent", "--server", serverURL, "--id", "temp", "--transport-prefix", "/agent/v1",
 		"--token-env", "NETWORK_CLI_TEST_TOKEN", "--share-link", "--share-link-id", "release-demo", "--share-index", "--share-upload", "--share-upload-overwrite", "--share-upload-max-size", "32",
-		"--share", "dist="+shared, "--share", "pkg="+file,
+		"--share-upload-basic-auth-file", uploadAuthFile, "--share", "dist="+shared, "--share", "pkg="+file,
 		"--share-basic-user", "team", "--share-basic-password", "test-password", "--duration", "30s")
 	basicLinks := readAgentShareLinks(t, basicOutput.Name(), 2)
 	basicLink := basicLinks[0]
@@ -450,14 +476,23 @@ hub:
 		t.Fatalf("upload did not require Basic Auth: %d %v", status, headers)
 	}
 	authPassword = "test-password"
+	if status, _, _ := shareRequest("PUT", basicLinks[1], "", strings.NewReader("denied")); status != 401 {
+		t.Fatalf("download credentials allowed upload: %d", status)
+	}
+	authPassword = "upload-password"
+	if status, _, _ := download("GET", basicLinks[1], ""); status != 401 {
+		t.Fatalf("upload credentials allowed protected download: %d", status)
+	}
 	if status, headers, body := shareRequest("PUT", basicLinks[1], "", strings.NewReader("new file contents")); status != 204 ||
 		headers.Get("Content-Disposition") != "" || body != "" {
 		t.Fatalf("single-file upload failed: %d %v %q", status, headers, body)
 	}
+	authPassword = "test-password"
 	if status, _, body := download("GET", basicLinks[1], ""); status != 200 || body != "new file contents" {
 		t.Fatalf("single-file download after upload: %d %q", status, body)
 	}
 	for _, chunked := range []bool{false, true} {
+		authPassword = "upload-password"
 		var body io.Reader = strings.NewReader(strings.Repeat("x", 33))
 		if chunked {
 			body = io.NopCloser(body)
@@ -465,19 +500,48 @@ hub:
 		if status, _, response := shareRequest("PUT", basicLinks[1], "", body); status != 413 {
 			t.Fatalf("oversized upload through Hub (chunked=%v): %d %q", chunked, status, response)
 		}
+		authPassword = "test-password"
 		if status, _, body := download("GET", basicLinks[1], ""); status != 200 || body != "new file contents" {
 			t.Fatalf("oversized upload changed original: %d %q", status, body)
 		}
 	}
 	uploadedLink := basicLink + "/incoming%20file.txt"
+	authPassword = "upload-password"
 	if status, _, body := shareRequest("PUT", uploadedLink, "", io.NopCloser(strings.NewReader("directory upload"))); status != 201 {
 		t.Fatalf("chunked directory upload failed: %d %q", status, body)
 	}
 	if data, err := os.ReadFile(filepath.Join(shared, "incoming file.txt")); err != nil || string(data) != "directory upload" {
 		t.Fatalf("directory upload did not reach the agent's filesystem: %q, %v", data, err)
 	}
+	authPassword = "test-password"
 	if status, _, body := download("GET", uploadedLink, ""); status != 200 || body != "directory upload" {
 		t.Fatalf("directory download after upload: %d %q", status, body)
+	}
+	// Upload-only authentication must also request credential forwarding from
+	// the Hub; downloads keep their existing link-based access policy.
+	uploadOnlyOutput, err := os.CreateTemp(dir, "upload-only-links-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uploadOnlyOutput.Close()
+	start(uploadOnlyOutput, "agent", "--server", serverURL, "--id", "upload-only", "--transport-prefix", "/agent/v1",
+		"--token-env", "NETWORK_CLI_TEST_UPLOAD_TOKEN", "--share-link", "--share-upload", "--share-upload-overwrite",
+		"--share-upload-basic-auth-file", uploadAuthFile, "--share", "pkg="+file, "--duration", "30s")
+	onlyLink := readAgentShareLinks(t, uploadOnlyOutput.Name(), 1)[0]
+	authPassword = ""
+	if status, _, _ := download("GET", onlyLink, ""); status != 200 {
+		t.Fatalf("link-only download status=%d", status)
+	}
+	if status, headers, _ := shareRequest("PUT", onlyLink, "", strings.NewReader("denied")); status != 401 || headers.Get("WWW-Authenticate") != network.ShareBasicChallenge {
+		t.Fatalf("upload-only authentication status=%d headers=%v", status, headers)
+	}
+	authPassword = "upload-password"
+	if status, _, _ := shareRequest("PUT", onlyLink, "", strings.NewReader("upload-only")); status != 204 {
+		t.Fatalf("upload-only credentials status=%d", status)
+	}
+	authPassword = ""
+	if status, _, body := download("GET", onlyLink, ""); status != 200 || body != "upload-only" {
+		t.Fatalf("download after upload-only write: %d %q", status, body)
 	}
 }
 

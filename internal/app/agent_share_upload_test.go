@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,6 +64,69 @@ func TestShareUploadPolicy(t *testing.T) {
 				t.Fatalf("temporary files leaked: %v %v", entries, err)
 			}
 		})
+	}
+}
+
+func TestShareUploadSeparateAuthentication(t *testing.T) {
+	reader, err := loadShareBasicAuth("reader", "read-password", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := loadShareBasicAuth("writer", "write-password", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, separate := range []bool{false, true} {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
+			for _, role := range []string{"anonymous", "reader", "writer"} {
+				t.Run(fmt.Sprintf("separate=%v/%s/%s", separate, method, role), func(t *testing.T) {
+					dir := t.TempDir()
+					path := filepath.Join(dir, "file")
+					if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					options := shareUploadOptions{enabled: true, overwrite: true, maxBytes: 8}
+					if separate {
+						options.auth = writer
+					}
+					h, err := newShareHandler([]string{"file=" + path}, false, options, reader)
+					if err != nil {
+						t.Fatal(err)
+					}
+					r := httptest.NewRequest(method, "/file", strings.NewReader("new"))
+					if role == "reader" {
+						r.SetBasicAuth("reader", "read-password")
+					}
+					if role == "writer" {
+						r.SetBasicAuth("writer", "write-password")
+					}
+					allowed := role == "reader"
+					if separate && method == http.MethodPut {
+						allowed = role == "writer"
+					}
+					want := 401
+					if allowed {
+						want = 200
+						if method == http.MethodPut {
+							want = 204
+						}
+					}
+					w := httptest.NewRecorder()
+					h.ServeHTTP(w, r)
+					if w.Code != want {
+						t.Fatalf("status=%d want=%d", w.Code, want)
+					}
+					data, err := os.ReadFile(path)
+					contents := "old"
+					if allowed && method == http.MethodPut {
+						contents = "new"
+					}
+					if err != nil || string(data) != contents {
+						t.Fatalf("contents=%q err=%v", data, err)
+					}
+				})
+			}
+		}
 	}
 }
 
