@@ -17,6 +17,7 @@ hotreload: true
 runtime-dir: "./.runtime"  # 私有目录，用于 CLI 检测实例及确认 Hook 刷新；父目录需存在。
 nopanic: true             # 初次空 Hook 可启动；/status 可能显示 degraded，HTTP 仍为 200。
 # hooks-dir: [./hooks.d]  # 需预先创建；非递归扫描 JSON/YAML，自动监听新增/删除。
+# strict-hook-validation: true # 与 CLI 共用严格解析；先 validate，任一来源无效则拒绝启动。
 # template: true          # 仅 Hook 支持 Go 模板 getenv/cat/credential；启用后配置写入只读。
 
 # 【执行与上传】单 Hook 可覆盖超时和并发；异步 HTTP 接受不代表执行成功。

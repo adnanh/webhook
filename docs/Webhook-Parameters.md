@@ -11,6 +11,7 @@
 | `-hooks-dir` | 空 | Hook 目录，可重复；只扫描直接子文件并始终监听 |
 | `-runtime-dir` | 空 | 可选私有运行目录，用于 CLI 发现实例及主动刷新回执 |
 | `-hotreload` | false | 监听显式 hooks 文件变化 |
+| `-strict-hook-validation` | false | Hook 文件复用 CLI 严格解析，拒绝未知字段/重复键；任一来源加载失败拒绝启动；默认保留兼容模式 |
 | `-template` | false | 按 Go 模板渲染 Hook 文件 |
 | `-ip` | 0.0.0.0 | 监听 IP |
 | `-port` | 9000 | 监听端口 |

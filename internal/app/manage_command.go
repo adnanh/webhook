@@ -307,19 +307,20 @@ func readLocalHooks(o localHookOptions) ([]localHookFile, error) {
 			failures = append(failures, fmt.Errorf("%s 不是普通文件", p))
 			continue
 		}
-		var hs hook.Hooks
-		if e = hs.LoadFromFileStrict(p, template); e != nil {
-			failures = append(failures, fmt.Errorf("%s: 配置解析失败", p))
+		hs, e := loadHookFile(p, template, true)
+		if e != nil {
+			failures = append(failures, e)
 			continue
 		}
 		for _, h := range hs {
-			if strings.TrimSpace(h.ID) == "" {
+			id := strings.TrimSpace(h.ID)
+			if id == "" {
 				failures = append(failures, fmt.Errorf("%s: Hook ID 不能为空", p))
 			}
-			if prev, ok := ids[h.ID]; ok {
+			if prev, ok := ids[id]; ok {
 				failures = append(failures, fmt.Errorf("Hook %q 重复定义于 %s 和 %s", h.ID, prev, p))
 			}
-			ids[h.ID] = p
+			ids[id] = p
 		}
 		out = append(out, localHookFile{p, hs})
 	}

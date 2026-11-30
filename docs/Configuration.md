@@ -79,3 +79,9 @@ kill -HUP <PID>
 公开响应只有 `status`。没有 Hook 或有加载错误时，它是 `degraded`，HTTP 仍返回 200。纯 Hub 没有 Hook 时也可能显示 `degraded`。服务级 IP 黑白名单继续作用于该入口。
 
 版本、启动时间、Hook 数量和 ID、配置文件名、加载统计和监听状态迁入需登录的 `GET /admin/api/status`。依赖旧响应字段的监控应改用认证入口。组网节点状态使用 [Admin 组网 API](Admin.md)。
+
+## 可选的 Hook 严格校验
+
+`strict-hook-validation` 默认 false，保留历史 Hook 文件对未知字段的兼容行为。迁移时先用 `webhook hooks validate --config ...` 修正错误，再在总配置启用 `strict-hook-validation: true`，或启动时传入同名参数。服务会复用 CLI 严格解析器，拒绝未知字段、重复 JSON/YAML 键和非法执行限制；ID 为空或按首尾空白归一后重复仍被拒绝。解析失败仅报告来源路径和失败类别，避免展开后的模板密钥进入错误日志。
+
+严格模式下，任一显式文件或目录来源加载失败都拒绝启动，即使设置 nopanic 或 verbose；启动失败会清理已创建的 PID 文件和监听器。开关本身修改后需重启。文件热加载失败保留该文件的旧运行快照，修正后可重新加载。目录扫描沿用按文件更新语义：同次扫描中其他有效文件仍可生效，删除文件也会移除对应 Hook；这不等同于全来源事务。需要全来源一次校验并发布时使用已有的 `hooks reload`。

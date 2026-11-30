@@ -339,7 +339,16 @@ func Main(buildVersion, manifestPublicKey string) {
 	defer stopSignals()
 
 	if err := initializeHookSources(); err != nil {
-		log.Fatalf("error initializing hooks sources: %v", err)
+		log.Printf("error initializing hooks sources: %v", err)
+		// The listener and PID file are acquired before hooks are loaded (after
+		// dropping privileges). os.Exit skips defers, so release them explicitly.
+		if ln != nil {
+			_ = ln.Close()
+		}
+		if pidFile != nil {
+			_ = pidFile.Remove()
+		}
+		os.Exit(1)
 	}
 
 	stopControl, err := startRuntimeControl()

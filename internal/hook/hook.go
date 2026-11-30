@@ -831,8 +831,8 @@ func (h *Hooks) LoadFromFile(path string, asTemplate bool) error {
 	return h.loadFromFile(path, asTemplate, false)
 }
 
-// LoadFromFileStrict rejects unknown fields for offline configuration validation.
-// Normal server loading retains its existing compatibility behavior.
+// LoadFromFileStrict rejects unknown fields and duplicate mapping keys.
+// LoadFromFile retains its existing compatibility behavior.
 func (h *Hooks) LoadFromFileStrict(path string, asTemplate bool) error {
 	return h.loadFromFile(path, asTemplate, true)
 }

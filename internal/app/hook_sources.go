@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -32,7 +33,8 @@ func (e *hookApplyError) Error() string { return e.err.Error() }
 func (e *hookApplyError) Unwrap() error { return e.err }
 
 var (
-	watcher *fsnotify.Watcher
+	strictHookValidation = flag.Bool("strict-hook-validation", false, "严格校验 Hook 配置字段与重复键；启用后任一来源加载失败均拒绝启动")
+	watcher              *fsnotify.Watcher
 
 	configuredHookFiles    []string
 	explicitHookFiles      = make(map[string]struct{})
@@ -41,6 +43,23 @@ var (
 	hookLoadFailures       = make(map[string]hookLoadFailure)
 	lastHooksLoadTime      time.Time
 )
+
+// Both runtime strict loading and local management use the same parser and
+// diagnostics. Parser/template errors may contain expanded secrets; report the
+// source and category rather than the raw error in strict mode.
+func loadHookFile(path string, asTemplate, strict bool) (hook.Hooks, error) {
+	var hs hook.Hooks
+	var err error
+	if strict {
+		err = hs.LoadFromFileStrict(path, asTemplate)
+	} else {
+		err = hs.LoadFromFile(path, asTemplate)
+	}
+	if err != nil && strict {
+		return nil, fmt.Errorf("%s: 配置解析失败", path)
+	}
+	return hs, err
+}
 
 func initializeHookSources() error {
 	explicit := append([]string(nil), hooksFiles...)
@@ -85,6 +104,9 @@ func initializeHookSources() error {
 
 	for _, path := range configuredHookFiles {
 		if err := reloadHooks(path); err != nil {
+			if *strictHookValidation {
+				return err
+			}
 			var applyErr *hookApplyError
 			if errors.As(err, &applyErr) {
 				return applyErr
@@ -191,8 +213,8 @@ func syncHooksDirectory(directory string) error {
 	parsed := make(map[string]hook.Hooks, len(files))
 	parseFailures := make(map[string]error)
 	for _, path := range files {
-		hooksInFile := hook.Hooks{}
-		if err := hooksInFile.LoadFromFile(path, *asTemplate); err != nil {
+		hooksInFile, err := loadHookFile(path, *asTemplate, *strictHookValidation)
+		if err != nil {
 			parseFailures[path] = err
 			continue
 		}
@@ -220,6 +242,9 @@ func syncHooksDirectory(directory string) error {
 		}
 		loadedHooksMu.Unlock()
 		log.Printf("couldn't apply hooks directory %s: %v; keeping the previous configuration", directory, err)
+		if *strictHookValidation {
+			return &hookApplyError{err: err}
+		}
 		return nil
 	}
 
@@ -240,6 +265,13 @@ func syncHooksDirectory(directory string) error {
 	}
 	for path, parseErr := range parseFailures {
 		log.Printf("couldn't load hooks from file %s: %v; keeping the previous configuration", path, parseErr)
+	}
+	if *strictHookValidation && len(parseFailures) > 0 {
+		failures := make([]error, 0, len(parseFailures))
+		for _, err := range parseFailures {
+			failures = append(failures, err)
+		}
+		return errors.Join(failures...)
 	}
 
 	return nil
@@ -263,8 +295,8 @@ func reloadHooks(path string) error {
 		return err
 	}
 
-	hooksInFile := hook.Hooks{}
-	if err := hooksInFile.LoadFromFile(path, *asTemplate); err != nil {
+	hooksInFile, err := loadHookFile(path, *asTemplate, *strictHookValidation)
+	if err != nil {
 		recordHookLoadFailure(path, err)
 		log.Printf("couldn't load hooks from file! %v", err)
 		return err

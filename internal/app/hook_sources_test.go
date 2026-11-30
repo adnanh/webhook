@@ -29,6 +29,7 @@ func resetHookSourceTestState(t *testing.T) {
 	savedTemplate := *asTemplate
 	savedHotReload := *hotReload
 	savedWatcher := watcher
+	savedStrict := *strictHookValidation
 
 	hooksFiles = nil
 	hooksDirectories = nil
@@ -42,6 +43,7 @@ func resetHookSourceTestState(t *testing.T) {
 	*asTemplate = false
 	*hotReload = false
 	watcher = nil
+	*strictHookValidation = false
 
 	t.Cleanup(func() {
 		hooksFiles = savedHooksFiles
@@ -56,6 +58,7 @@ func resetHookSourceTestState(t *testing.T) {
 		*asTemplate = savedTemplate
 		*hotReload = savedHotReload
 		watcher = savedWatcher
+		*strictHookValidation = savedStrict
 	})
 }
 
