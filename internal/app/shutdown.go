@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-var shutdownTimeout = flag.Duration("shutdown-timeout", 30*time.Second, "退出时等待 HTTP 请求和在途 Hook 的时长；0 不等待")
+const defaultShutdownTimeout = 30 * time.Second
+const shutdownCleanupTimeout = 2 * time.Second
+
+var shutdownTimeout = flag.Duration("shutdown-timeout", defaultShutdownTimeout, "退出时等待 HTTP 请求和在途 Hook 的时长；0 不等待")
 var errServiceStopping = errors.New("service is stopping")
 var serviceExecutions = newExecutionTracker()
 
@@ -79,7 +82,7 @@ func runServiceUntilStopped(ctx context.Context, server *http.Server, serve func
 		serviceExecutions.cancel()
 		_ = server.Close()
 		// Allow direct-child cancellation and temporary-file cleanup to finish.
-		timer := time.NewTimer(2 * time.Second)
+		timer := time.NewTimer(shutdownCleanupTimeout)
 		defer timer.Stop()
 		select {
 		case <-done:

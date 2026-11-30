@@ -50,7 +50,7 @@ func manageSystemd(ctx context.Context, backend systemdBackend, path string, o s
 		existing, current, readErr := files.read(path)
 		if readErr == nil {
 			if string(current) != string(desired) {
-				if corrected, renderErr := renderManagedUnit(existing); renderErr == nil && string(corrected) == string(desired) {
+				if corrected, renderErr := renderManagedUnit(existing); renderErr == nil && string(corrected) != string(current) {
 					return nil, errors.New("已有旧版服务单元，请先卸载，再使用相同参数安装")
 				}
 				return nil, errors.New("已有受管服务配置不同，拒绝覆盖")

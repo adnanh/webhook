@@ -779,6 +779,7 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 		cmd = exec.Command(cmdPath)
 	}
 	cmd.WaitDelay = time.Second
+	configureCommandCancellation(cmd)
 	cmd.Dir = h.CommandWorkingDirectory
 
 	cmd.Args, errors = h.ExtractCommandArguments(r)
@@ -891,6 +892,11 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 	output := &commandOutput{limit: outputLimit}
 	cmd.Stdout, cmd.Stderr = output, output
 	err = cmd.Run()
+	if ctx.Err() != nil && cmd.Process != nil && cmd.Cancel != nil {
+		// The direct child may have exited while descendants still held its
+		// output pipes, before os/exec's context watcher invoked Cancel.
+		_ = cmd.Cancel()
+	}
 	out := output.String()
 	if output.truncated {
 		out += "\n[webhook: command output truncated]\n"

@@ -30,6 +30,7 @@ type serviceInstallSpec struct {
 	Directory        string `json:"workingDirectory"`
 	User             string `json:"user"`
 	RuntimeDirectory string `json:"runtimeDirectory"`
+	ShutdownTimeout  string `json:"shutdownTimeout,omitempty"`
 	UID              int    `json:"-"`
 	GID              int    `json:"-"`
 }
@@ -153,6 +154,15 @@ func prepareServiceInstall(s serviceInstallSpec) (serviceInstallSpec, error) {
 	if e = yaml.Unmarshal(raw, &cfg); e != nil {
 		return s, errors.New("总配置解析失败")
 	}
+	s.ShutdownTimeout = defaultShutdownTimeout.String()
+	if value, ok := cfg["shutdown-timeout"]; ok {
+		s.ShutdownTimeout = fmt.Sprint(value)
+	}
+	grace, e := time.ParseDuration(s.ShutdownTimeout)
+	if e != nil || grace < 0 {
+		return s, errors.New("shutdown-timeout 必须为非负时长")
+	}
+	s.ShutdownTimeout = grace.String()
 	s.RuntimeDirectory = "/run/webhook"
 	if v, ok := cfg["runtime-dir"]; ok {
 		value, ok := v.(string)
@@ -190,10 +200,14 @@ func systemdArgument(value string) (string, error) {
 }
 
 func renderManagedUnit(s serviceInstallSpec) ([]byte, error) {
-	return renderServiceUnit(s, false)
+	return renderServiceUnitWithPolicy(s, false, true)
 }
 
 func renderServiceUnit(s serviceInstallSpec, legacy bool) ([]byte, error) {
+	return renderServiceUnitWithPolicy(s, legacy, false)
+}
+
+func renderServiceUnitWithPolicy(s serviceInstallSpec, legacy, shutdownPolicy bool) ([]byte, error) {
 	for _, p := range []string{s.Config, s.Directory, s.Executable, s.RuntimeDirectory} {
 		if !path.IsAbs(p) {
 			return nil, errors.New("服务路径必须是绝对路径")
@@ -213,7 +227,27 @@ func renderServiceUnit(s serviceInstallSpec, legacy bool) ([]byte, error) {
 		return nil, errors.New("systemd 工作目录和用户不能以空白或反斜杠结尾")
 	}
 	parts := []string{}
-	for _, arg := range []string{s.Executable, "-config", s.Config, "-runtime-dir", s.RuntimeDirectory} {
+	args := []string{s.Executable, "-config", s.Config, "-runtime-dir", s.RuntimeDirectory}
+	var stopSeconds int64
+	if shutdownPolicy {
+		value := s.ShutdownTimeout
+		if value == "" {
+			value = defaultShutdownTimeout.String()
+		}
+		grace, err := time.ParseDuration(value)
+		if err != nil || grace < 0 {
+			return nil, errors.New("shutdown-timeout 必须为非负时长")
+		}
+		// Snapshot the grace period in ExecStart so later YAML edits cannot
+		// silently exceed systemd's installed stop budget. Add two seconds for
+		// cleanup and three seconds for scheduling/manager overhead.
+		stopSeconds = int64(grace/time.Second) + int64(shutdownCleanupTimeout/time.Second) + 3
+		if grace%time.Second != 0 {
+			stopSeconds++
+		}
+		args = append(args, "-shutdown-timeout", grace.String())
+	}
+	for _, arg := range args {
 		v, e := systemdArgument(arg)
 		if e != nil {
 			return nil, e
@@ -225,6 +259,9 @@ func renderServiceUnit(s serviceInstallSpec, legacy bool) ([]byte, error) {
 		return nil, e
 	}
 	body := serviceMarker + base64.StdEncoding.EncodeToString(metadata) + "\n[Unit]\nDescription=Webhook service\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=" + user + "\nWorkingDirectory=" + wd + "\nExecStart=" + strings.Join(parts, " ") + "\nRestart=on-failure\nRestartSec=5\nNoNewPrivileges=true\n"
+	if shutdownPolicy {
+		body += fmt.Sprintf("KillMode=mixed\nTimeoutStopSec=%ds\n", stopSeconds)
+	}
 	if s.RuntimeDirectory == "/run/webhook" {
 		body += "RuntimeDirectory=webhook\nRuntimeDirectoryMode=0700\n"
 	}
@@ -248,10 +285,15 @@ func parseManagedUnit(raw []byte) (serviceInstallSpec, error) {
 	if e == nil && string(raw) == string(expected) {
 		return s, nil
 	}
-	// Keep exact old units recognizable so they can be uninstalled after an upgrade.
-	legacy, e := renderServiceUnit(s, true)
-	if e == nil && string(raw) == string(legacy) {
-		return s, nil
+	// Only historical metadata without a shutdown snapshot can describe old
+	// units. Recognize exact quoted and unquoted versions for safe migration.
+	if s.ShutdownTimeout == "" {
+		for _, quoted := range []bool{false, true} {
+			legacy, err := renderServiceUnit(s, quoted)
+			if err == nil && string(raw) == string(legacy) {
+				return s, nil
+			}
+		}
 	}
 	return s, errors.New("服务单元已被修改，拒绝覆盖或操作")
 }

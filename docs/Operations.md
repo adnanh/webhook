@@ -76,7 +76,9 @@ Type=simple
 User=webhook
 Group=webhook
 WorkingDirectory=/var/lib/webhook
-ExecStart=/usr/local/bin/webhook -c /etc/webhook/webhook.yaml
+ExecStart=/usr/local/bin/webhook -c /etc/webhook/webhook.yaml -shutdown-timeout 30s
+KillMode=mixed
+TimeoutStopSec=35s
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -94,7 +96,9 @@ journalctl -u webhook -f
 
 上面单元通过 journald 收集标准错误；需要运行日志时在总配置设置 `verbose: true`。Hook 命令继承 `User` 和 `Group`；不要为了监听低端口让部署脚本长期以 root 执行，可通过反向代理或 [socket 激活](Systemd-Activation.md) 监听。
 
-PID 文件用于外部进程管理，systemd 通常无需它。Unix SIGTERM/Ctrl+C、Windows 控制台 Ctrl+C 会触发有界退出：先拒绝新的 Hook 执行（503），关闭 HTTP 监听并等待已接受的同步/异步命令及 HTTP 请求。`shutdown-timeout` 默认 30s，0 不等待，负数无效；总配置修改后需重启。宽限期超时会取消直接子进程、关闭 HTTP 连接，最多另留 2 秒清理临时文件和执行名额，然后结束进程。系统服务的停止时限应覆盖宽限期及清理时间。
+受管单元在安装时固定宽限期和 systemd 停止预算；调整 YAML 中的宽限期后，需要按 [服务迁移说明](CLI-Management.md#linux-systemd-服务管理) 重新安装单元。手工单元应同时调整 ExecStart 中的 `-shutdown-timeout` 和 `TimeoutStopSec`。
+
+PID 文件用于外部进程管理，systemd 通常无需它。Unix SIGTERM/Ctrl+C、Windows 控制台 Ctrl+C 会触发有界退出：先拒绝新的 Hook 执行（503），关闭 HTTP 监听并等待已接受的同步/异步命令及 HTTP 请求。`shutdown-timeout` 默认 30s，0 不等待，负数无效；总配置修改后需重启。宽限期超时会取消命令（Unix 终止命令进程组，Windows 终止直接子进程）、关闭 HTTP 连接，最多另留 2 秒清理临时文件和执行名额，然后结束进程。系统服务的停止时限应覆盖宽限期及清理时间。
 
 进程内 Agent（包括仅经 Hub 执行、不监听本地端口的模式）同样等待在途任务，并在等待结束后断开组网连接。PID 文件和 CLI 运行控制资源沿用退出清理流程；普通 Unix 监听 socket 随监听器关闭清理。纯组网 Agent 与临时 agent 命令仍按其原有上下文取消流程退出。此行为不提供任务持久化、自动重试或整棵派生进程树终止保证；强制杀进程、系统崩溃或宽限期耗尽时，异步任务仍可能未完成。
 

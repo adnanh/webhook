@@ -3,12 +3,52 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestServiceInstallSnapshotsShutdownTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("systemd paths are Unix-only")
+	}
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	hooks := filepath.Join(dir, "hooks.json")
+	if err := os.WriteFile(hooks, []byte(`[{"id":"probe","execute-command":"/unused"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		value, want string
+		valid       bool
+	}{
+		{"", "30s", true}, {"shutdown-timeout: 120s\n", "2m0s", true}, {"shutdown-timeout: 0\n", "0s", true},
+		{"shutdown-timeout: -1s\n", "", false}, {"shutdown-timeout: true\n", "", false},
+	} {
+		config := filepath.Join(dir, "webhook.yaml")
+		if err := os.WriteFile(config, []byte(fmt.Sprintf("hooks: [%q]\n%s", hooks, tc.value)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		spec, err := prepareServiceInstall(serviceInstallSpec{Config: config, Directory: dir, User: u.Username})
+		if !tc.valid {
+			if err == nil {
+				t.Fatalf("invalid grace accepted: %s", tc.value)
+			}
+			continue
+		}
+		if err != nil || spec.ShutdownTimeout != tc.want {
+			t.Fatalf("grace=%q want=%q err=%v", spec.ShutdownTimeout, tc.want, err)
+		}
+	}
+}
 
 type fakeSystemd struct {
 	path        string
@@ -200,5 +240,74 @@ func TestServiceUnitExpansionAndTamperDetection(t *testing.T) {
 	s.Directory += "\nExecStart=/injected"
 	if _, e = renderManagedUnit(s); e == nil {
 		t.Fatal("newline injection accepted")
+	}
+}
+
+func TestManagedServiceShutdownPolicy(t *testing.T) {
+	for _, tc := range []struct{ grace, stop, argument string }{
+		{"", "35s", "30s"}, {"0s", "5s", "0s"}, {"1.1s", "7s", "1.1s"}, {"120s", "125s", "2m0s"},
+	} {
+		s := testServiceSpec()
+		s.ShutdownTimeout = tc.grace
+		raw, err := renderManagedUnit(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "\nKillMode=mixed\nTimeoutStopSec="+tc.stop+"\n") || !strings.Contains(string(raw), `"-shutdown-timeout" "`+tc.argument+`"`) {
+			t.Fatalf("wrong stop policy: %s", raw)
+		}
+		if _, err := parseManagedUnit(raw); err != nil {
+			t.Fatal(err)
+		}
+		tampered := strings.Replace(string(raw), "KillMode=mixed", "KillMode=control-group", 1)
+		if _, err := parseManagedUnit([]byte(tampered)); err == nil {
+			t.Fatal("modified kill policy accepted")
+		}
+	}
+	for _, value := range []string{"-1s", "invalid", "1s\nExecStart=/injected"} {
+		s := testServiceSpec()
+		s.ShutdownTimeout = value
+		if _, err := renderManagedUnit(s); err == nil {
+			t.Fatalf("invalid timeout accepted: %q", value)
+		}
+	}
+}
+
+func TestOldManagedServiceMigration(t *testing.T) {
+	for _, quoted := range []bool{false, true} {
+		t.Run(fmt.Sprint(quoted), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "webhook.service")
+			s := testServiceSpec()
+			old, err := renderServiceUnit(s, quoted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := parseManagedUnit(old); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, old, 0644); err != nil {
+				t.Fatal(err)
+			}
+			backend := &fakeSystemd{path: path, state: map[string]interface{}{"FragmentPath": path, "LoadState": "loaded", "ActiveState": "inactive"}}
+			s.ShutdownTimeout = "30s"
+			if _, err := manageSystemd(context.Background(), backend, path, serviceOptions{Action: "install", Spec: s}, testSystemdFiles()); err == nil || !strings.Contains(err.Error(), "旧版服务单元") {
+				t.Fatalf("old unit migration error: %v", err)
+			}
+			unchanged, err := os.ReadFile(path)
+			if err != nil || string(unchanged) != string(old) {
+				t.Fatal("old unit overwritten")
+			}
+			if _, err := manageSystemd(context.Background(), backend, path, serviceOptions{Action: "uninstall"}, testSystemdFiles()); err != nil {
+				t.Fatal(err)
+			}
+			backend.state = map[string]interface{}{"LoadState": "not-found"}
+			if _, err := manageSystemd(context.Background(), backend, path, serviceOptions{Action: "install", Spec: s}, testSystemdFiles()); err != nil {
+				t.Fatal(err)
+			}
+			modern, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(modern), "KillMode=mixed") {
+				t.Fatal("new stop policy missing")
+			}
+		})
 	}
 }
