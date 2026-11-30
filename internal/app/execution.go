@@ -15,12 +15,15 @@ import (
 )
 
 var (
-	commandTimeout     = flag.String("command-timeout", "", "Hook 命令的默认执行超时（例如 30s）；0 表示不限制")
-	maxConcurrency     = flag.Int("max-concurrency", 0, "每个 Hook 的默认最大并发执行数；0 表示不限制")
-	commandOutputLimit = flag.Int("command-output-limit", 1<<20, "每次命令最多保留的 stdout/stderr 合并字节数；0 表示不限制")
-	defaultExecTimeout time.Duration
+	commandTimeout      = flag.String("command-timeout", "", "Hook 命令的默认执行超时（例如 30s）；0 表示不限制")
+	maxConcurrency      = flag.Int("max-concurrency", 0, "每个 Hook 的默认最大并发执行数；0 表示不限制")
+	maxTotalConcurrency = flag.Int("max-total-concurrency", 0, "服务所有 Hook 的总执行并发上限；0 表示不限制")
+	totalExecutionSlots chan struct{}
+	commandOutputLimit  = flag.Int("command-output-limit", 1<<20, "每次命令最多保留的 stdout/stderr 合并字节数；0 表示不限制")
+	defaultExecTimeout  time.Duration
 
-	errHookConcurrencyLimit = errors.New("hook concurrency limit reached")
+	errHookConcurrencyLimit  = errors.New("hook concurrency limit reached")
+	errTotalConcurrencyLimit = errors.New("service concurrency limit reached")
 )
 
 type hookExecutionLimiter struct {
@@ -56,6 +59,13 @@ func initExecutionSettings() error {
 	}
 	if *commandOutputLimit < 0 {
 		return errors.New("command-output-limit must be zero or greater")
+	}
+	if *maxTotalConcurrency < 0 {
+		return errors.New("max-total-concurrency must be zero or greater")
+	}
+	totalExecutionSlots = nil
+	if *maxTotalConcurrency > 0 {
+		totalExecutionSlots = make(chan struct{}, *maxTotalConcurrency)
 	}
 
 	return nil
@@ -114,6 +124,9 @@ func handleHookAsync(h *hook.Hook, r *hook.Request) error {
 }
 
 func hookExecutionErrorStatus(err error) (int, string) {
+	if errors.Is(err, errTotalConcurrencyLimit) {
+		return http.StatusServiceUnavailable, "Service concurrency limit exceeded. Please try again later."
+	}
 	if errors.Is(err, errHookConcurrencyLimit) {
 		return http.StatusServiceUnavailable, "Hook concurrency limit exceeded. Please try again later."
 	}
@@ -126,8 +139,17 @@ func acquireHookExecutionSlot(h *hook.Hook) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	releaseTotal := func() {}
+	if slots := totalExecutionSlots; slots != nil {
+		select {
+		case slots <- struct{}{}:
+			releaseTotal = func() { <-slots }
+		default:
+			return nil, errTotalConcurrencyLimit
+		}
+	}
 	if limit == 0 {
-		return func() {}, nil
+		return releaseTotal, nil
 	}
 
 	limiter := executionLimiterForHook(h.ID, limit)
@@ -136,8 +158,10 @@ func acquireHookExecutionSlot(h *hook.Hook) (func(), error) {
 	case limiter.tokens <- struct{}{}:
 		return func() {
 			<-limiter.tokens
+			releaseTotal()
 		}, nil
 	default:
+		releaseTotal()
 		return nil, fmt.Errorf("%w (%d running)", errHookConcurrencyLimit, limit)
 	}
 }

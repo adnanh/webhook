@@ -1012,6 +1012,12 @@ func TestWebhookMaxConcurrency(t *testing.T) {
 			limitNeedle: "Hook concurrency limit exceeded. Please try again later.",
 		},
 		{
+			name:        "service total limit",
+			id:          "max-concurrency-unlimited",
+			extraArgs:   []string{"-max-total-concurrency=1"},
+			limitNeedle: "Service concurrency limit exceeded. Please try again later.",
+		},
+		{
 			name:        "hook limit",
 			id:          "max-concurrency-hook",
 			extraArgs:   nil,

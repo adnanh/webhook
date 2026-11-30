@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,59 @@ import (
 
 	"github.com/xtulnx/webhook/internal/hook"
 )
+
+func TestTotalExecutionConcurrency(t *testing.T) {
+	savedSlots, savedLimit := totalExecutionSlots, *maxConcurrency
+	t.Cleanup(func() { totalExecutionSlots, *maxConcurrency = savedSlots, savedLimit })
+	totalExecutionSlots = make(chan struct{}, 2)
+	*maxConcurrency = 1
+	a := &hook.Hook{ID: t.Name() + "-a"}
+	b := &hook.Hook{ID: t.Name() + "-b"}
+	releaseA, err := acquireHookExecutionSlot(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A per-Hook rejection must return the total slot it acquired.
+	if _, err := acquireHookExecutionSlot(a); !errors.Is(err, errHookConcurrencyLimit) {
+		t.Fatalf("per-Hook error=%v", err)
+	}
+	releaseB, err := acquireHookExecutionSlot(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := 0
+	c := &hook.Hook{ID: t.Name() + "-c", MaxConcurrency: &zero}
+	if _, err := acquireHookExecutionSlot(c); !errors.Is(err, errTotalConcurrencyLimit) {
+		t.Fatalf("total error=%v", err)
+	}
+	releaseA()
+	releaseC, err := acquireHookExecutionSlot(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseB()
+	releaseC()
+	if len(totalExecutionSlots) != 0 {
+		t.Fatal("total capacity leaked")
+	}
+}
+
+func TestTotalExecutionSlotReleasedOnPreparationFailure(t *testing.T) {
+	saved := totalExecutionSlots
+	t.Cleanup(func() { totalExecutionSlots = saved })
+	totalExecutionSlots = make(chan struct{}, 1)
+	h := &hook.Hook{ID: t.Name(), ExecuteCommand: filepath.Join(t.TempDir(), "missing-command")}
+	if _, err := handleHook(h, &hook.Request{}); err == nil {
+		t.Fatal("expected failure")
+	}
+	if len(totalExecutionSlots) != 0 {
+		t.Fatal("failed command retained total slot")
+	}
+	status, _ := hookExecutionErrorStatus(errTotalConcurrencyLimit)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d", status)
+	}
+}
 
 func TestExecutionHelperProcess(t *testing.T) {
 	if os.Getenv("WEBHOOK_EXECUTION_HELPER") != "1" {
