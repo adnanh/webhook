@@ -55,6 +55,17 @@ WEBHOOK_VERSION=v1.0.0 WEBHOOK_INSTALL_DIR="$HOME/.local/bin" sh install.sh
 
 运行环境需要能访问 GitHub API、GitHub Releases 及其下载域名。Unix 需要 curl 或 wget、tar，以及 sha256sum / shasum / sha256 中的一种；缺少校验工具时会报错。Windows ZIP 和安装脚本也随新 Release 发布。安装脚本的 SHA256 校验与下述更新清单签名验证是两个不同机制。
 
+## 查询二进制身份
+
+```sh
+webhook -build-info
+webhook -version
+```
+
+`-build-info`（也接受 `--build-info`）输出单个 JSON 对象，然后退出，不加载 Hook、不监听端口、不创建 PID 或运行控制资源。JSON 字段为：`schemaVersion`（当前 1）、`product`（webhook）、`version`、`binaryType`（当前 full）、`os`、`arch` 和 `repository`。查询在服务参数校验前执行，但显式提供的总配置仍须可读取和解析；更新器应单独调用该参数。它不能与 `-version` 或 `-list-cipher-suites` 同时使用。
+
+两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。当前尚未提供 hub、agent、纯 webhook 的独立构建，因此身份始终为 full，也没有设置类型的运行参数。身份用于后续制品选择与核对，不代替签名与哈希验证；当前更新器仍沿用已有版本探测，本节点不改变更新协议。
+
 ## 历史版本迁移
 
 当前版本线从 `v1.0.0` 开始；源码构建默认显示 `1.0.0-dev`，正式发布以 tag 为准。历史安装若显示 `2.8.3` 等版本，内置更新器不会自动将较小的 `1.0.0` 判断为更新。首次使用安装脚本指定已发布的 1.x 版本完成迁移，并指向原安装目录；命令名、配置和服务路径可继续沿用。操作步骤见[迁移说明](Project-Origin.md#从历史-2x-构建迁移)。

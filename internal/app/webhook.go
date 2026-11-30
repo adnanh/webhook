@@ -47,6 +47,7 @@ var (
 	cert               = flag.String("cert", "cert.pem", "HTTPS 证书的 PEM 文件路径")
 	key                = flag.String("key", "key.pem", "HTTPS 证书私钥的 PEM 文件路径")
 	justDisplayVersion = flag.Bool("version", false, "显示 Webhook 版本后退出")
+	displayBuildInfo   = flag.Bool("build-info", false, "以 JSON 输出构建身份后退出，不启动服务")
 	justListCiphers    = flag.Bool("list-cipher-suites", false, "列出可用的 TLS 加密套件")
 	tlsMinVersion      = flag.String("tls-min-version", "1.2", "最低 TLS 版本（1.0、1.1、1.2、1.3）")
 	tlsCipherSuites    = flag.String("cipher-suites", "", "允许使用的 TLS 加密套件，多个值用逗号分隔")
@@ -141,6 +142,17 @@ func Main(buildVersion, manifestPublicKey string) {
 	}
 
 	flag.Parse()
+	if *displayBuildInfo {
+		if *justDisplayVersion || *justListCiphers {
+			fmt.Fprintln(os.Stderr, "build-info 不能与 version 或 list-cipher-suites 同时使用")
+			os.Exit(2)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(buildinfo.Current(version)); err != nil {
+			fmt.Fprintln(os.Stderr, "输出构建身份失败:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	if err := initTrustedProxies(); err != nil {
 		fmt.Println("error:", err)

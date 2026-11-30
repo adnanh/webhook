@@ -21,6 +21,7 @@
 | `-nopanic` | false | 无法加载 hooks 时允许非 verbose 服务继续运行 |
 | `-pidfile` | 空 | 写 PID 文件 |
 | `-setuid` / `-setgid` | 0 | Unix 打开监听端口后降权，需同时设置，不可配 socket；Windows 不支持 |
+| `-build-info` | false | 输出 schemaVersion=1 的构建身份 JSON 后退出；当前类型为 full；与 version/list-cipher-suites 互斥 |
 | `-version` | false | 输出版本后退出 |
 
 ## HTTP、安全与执行
