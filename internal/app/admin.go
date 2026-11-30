@@ -11,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -22,20 +23,23 @@ import (
 )
 
 var (
-	adminEnabled    = flag.Bool("admin", false, "启用管理 Hook 的 Admin 页面和 API")
-	adminURLPrefix  = flag.String("admin-path", "admin", "Admin 页面和 API 的 URL 前缀")
-	adminTOTPSecret = flag.String("admin-totp-secret", "", "Admin 登录使用的 Base32 编码 TOTP 密钥")
-	adminJWTSecret  = flag.String("admin-jwt-secret", "", "签名 Admin JWT 会话使用的密钥")
-	adminSessionTTL = flag.String("admin-session-ttl", "12h", "Admin JWT 会话的有效期")
+	adminEnabled      = flag.Bool("admin", false, "启用管理 Hook 的 Admin 页面和 API")
+	adminURLPrefix    = flag.String("admin-path", "admin", "Admin 页面和 API 的 URL 前缀")
+	adminTOTPSecret   = flag.String("admin-totp-secret", "", "Admin 登录使用的 Base32 编码 TOTP 密钥")
+	adminJWTSecret    = flag.String("admin-jwt-secret", "", "签名 Admin JWT 会话使用的密钥")
+	adminSessionTTL   = flag.String("admin-session-ttl", "12h", "Admin JWT 会话的有效期")
+	adminLoginLimit   = flag.Int("admin-login-limit", 10, "Admin 每个来源 IP 每分钟最多登录尝试数；0 表示不限制")
+	adminCookieSecure = flag.Bool("admin-cookie-secure", false, "强制 Admin Cookie 使用 Secure，适用于反向代理终止 HTTPS")
 )
 
 const adminTokenCookieName = "webhook_admin_token"
 
 type adminAuthConfig struct {
-	basePath   string
-	totpSecret []byte
-	jwtSecret  []byte
-	sessionTTL time.Duration
+	basePath     string
+	totpSecret   []byte
+	jwtSecret    []byte
+	sessionTTL   time.Duration
+	loginLimiter adminLoginLimiter
 }
 
 type adminJWTHeader struct {
@@ -65,6 +69,9 @@ var currentAdminAuth *adminAuthConfig
 func initAdmin() error {
 	if !*adminEnabled {
 		return nil
+	}
+	if *adminLoginLimit < 0 {
+		return errors.New("admin-login-limit must be zero or greater")
 	}
 
 	trimmedAdminPath := strings.Trim(strings.TrimSpace(*adminURLPrefix), "/")
@@ -300,7 +307,7 @@ func setAdminTokenCookie(w http.ResponseWriter, token string) {
 		Path:     currentAdminAuth.basePath,
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   *secure,
+		Secure:   *secure || *adminCookieSecure,
 		MaxAge:   int(currentAdminAuth.sessionTTL.Seconds()),
 	})
 }
@@ -317,7 +324,7 @@ func clearAdminTokenCookie(w http.ResponseWriter) {
 		Path:     path,
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   *secure,
+		Secure:   *secure || *adminCookieSecure,
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
 	})
@@ -375,8 +382,31 @@ func decodeAdminJSON(r *http.Request, payload interface{}) error {
 }
 
 func adminLoginHandler(w http.ResponseWriter, r *http.Request) {
+	source := extractIP(resolveRealIP(r)).String()
+	if !currentAdminAuth.loginLimiter.allow(source, time.Now(), *adminLoginLimit) {
+		w.Header().Set("Retry-After", "60")
+		writeAdminError(w, http.StatusTooManyRequests, "too many login attempts")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeAdminError(w, http.StatusRequestEntityTooLarge, "login payload too large")
+		} else {
+			writeAdminError(w, http.StatusBadRequest, "invalid login payload")
+		}
+		return
+	}
 	var loginReq adminLoginRequest
-	if err := decodeAdminJSON(r, &loginReq); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(string(body)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&loginReq); err != nil {
+		writeAdminError(w, http.StatusBadRequest, "invalid login payload")
+		return
+	}
+	if err := decoder.Decode(new(interface{})); err != io.EOF {
 		writeAdminError(w, http.StatusBadRequest, "invalid login payload")
 		return
 	}

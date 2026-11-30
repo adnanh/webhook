@@ -10,6 +10,8 @@ admin-path: admin
 admin-totp-secret: 替换为独立的随机Base32密钥
 admin-jwt-secret: 替换为另一个长随机字符串
 admin-session-ttl: 1h
+admin-login-limit: 10
+# admin-cookie-secure: true # HTTPS 由反向代理终止时启用
 ```
 
 生成 TOTP 和 JWT 密钥（各生成一次并安全保存）：
@@ -62,7 +64,7 @@ curl -c build/admin.cookies -H 'Content-Type: application/json' \
 curl -b build/admin.cookies http://127.0.0.1:9000/admin/api/config
 ```
 
-成功登录只返回 cookie，不在 JSON 中直接返回 token。接口也接受 `Authorization: Bearer <JWT>`，如调用方已有有效会话 token。Cookie 为 HttpOnly、SameSite=Strict，作用路径是 Admin 前缀；`Secure` 标记跟随服务的 `-secure` 参数，不会根据反向代理头自动切换，反代终止 TLS 时可由代理额外设置安全 cookie 属性。退出只清理当前 cookie，不代表服务端维护了 JWT 撤销列表；轮换 JWT secret 并重启可使旧会话失效。
+成功登录只返回 cookie，不在 JSON 中直接返回 token。接口也接受 `Authorization: Bearer <JWT>`，如调用方已有有效会话 token。Cookie 为 HttpOnly、SameSite=Strict，作用路径是 Admin 前缀；原生 HTTPS（`-secure`）始终设置 `Secure`；反向代理终止 HTTPS 时可显式设置 `admin-cookie-secure: true`，登录和退出 Cookie 均生效。不会根据客户端或反代头自动切换；本地 HTTP 调试时保持默认 false。退出只清理当前 cookie，不代表服务端维护了 JWT 撤销列表；轮换 JWT secret 并重启可使旧会话失效。
 
 认证失败返回 401；非法请求常为 400；未知文件或 ID 为 404；只读模板/冲突为 409；新增成功为 201。配置 API 会暴露命令、路径和 Hook 配置中的 secret，客户端同样应妥善处理数据。
 
@@ -70,4 +72,6 @@ curl -b build/admin.cookies http://127.0.0.1:9000/admin/api/config
 
 Admin 只提供更新查询，不在线替换或重启程序。最近检查结果保存在进程内存，重启后清空，不读取 CLI 更新的磁盘状态。`update-state-dir` 当前仅注册为预留配置项，尚未接入 Admin 实现。真正安装和回滚使用 [CLI](Operations.md#检查更新应用与回滚)。节点 API 可查看在线状态、版本、连接/容量及临时节点到期信息，当前没有在线下发组网配置或强制跨版本更新能力。
 
-当前没有独立登录速率限制或持久化 TOTP 防重放存储。对外部署用 HTTPS，并通过反向代理或网络访问控制限制 Admin 来源、增加登录限流。不要把演示用固定密钥用于真实服务。
+登录端点按来源 IP 限流：`admin-login-limit` 默认 10，表示从首次尝试起一分钟内最多 10 次，包含成功、失败和格式错误的请求；0 显式关闭，负数拒绝启动。超过返回 429 和 `Retry-After: 60`。来源 IP 复用可信代理配置，忽略不可信来源伪造的代理头，端口变化不重置限额；同一 NAT 出口可能共享限额。来源记录最多 1024 项，满额时拒绝新来源，过期记录在需要腾出容量时清理。计数只在当前进程内保存，重启清空，多实例不共享。
+
+登录请求体最多 4 KiB，超出返回 413；多余 JSON 对象或尾部垃圾返回 400。限流和请求体上限仅针对登录端点，不覆盖所有 Admin API。当前仍没有持久化 TOTP 防重放存储。对外部署继续使用 HTTPS 和来源限制，可通过反向代理增加整体保护。不要把演示用固定密钥用于真实服务。

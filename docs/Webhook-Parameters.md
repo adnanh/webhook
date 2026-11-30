@@ -65,6 +65,8 @@
 | `-admin-path` | admin | 管理路径前缀 |
 | `-admin-totp-secret` | 空 | Base32 TOTP 密钥，启用 Admin 时必填 |
 | `-admin-jwt-secret` | 空 | 会话 HMAC 密钥，启用 Admin 时必填 |
+| `-admin-login-limit` | 10 | 每个来源 IP 每分钟最多登录尝试数；0 不限，负数无效；满额返回 429 |
+| `-admin-cookie-secure` | false | 显式强制 Admin Cookie 使用 Secure，适用于反向代理终止 HTTPS；原生 HTTPS 始终使用 Secure |
 | `-admin-session-ttl` | 12h | 会话有效期，须大于 0 |
 | `-update-enabled` | true | 允许 Admin 更新检查 |
 | `-update-repository` | xtulnx/webhook | Admin 更新来源仓库 |
