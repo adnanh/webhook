@@ -1,13 +1,109 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+func TestShareUploadPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		overwrite bool
+		body      string
+		length    int64
+		cancel    bool
+		want      int
+	}{
+		{"existing denied", false, "new", 3, false, 409},
+		{"existing allowed", true, "new", 3, false, 204},
+		{"known oversize", true, "large", 5, false, 413},
+		{"stream oversize", true, "large", -1, false, 413},
+		{"exact boundary", true, "four", 4, false, 204},
+		{"short body", true, "xx", 3, false, 400},
+		{"cancelled", true, "new", 3, true, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "original")
+			if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			h, err := newShareHandler([]string{"file=" + path}, false, shareUploadOptions{enabled: true, overwrite: tc.overwrite, maxBytes: 4}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPut, "/file", strings.NewReader(tc.body))
+			r.ContentLength = tc.length
+			if tc.cancel {
+				ctx, cancel := context.WithCancel(r.Context())
+				cancel()
+				r = r.WithContext(ctx)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Fatalf("status=%d want=%d", w.Code, tc.want)
+			}
+			want := "old"
+			if tc.want == 204 {
+				want = tc.body
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != want {
+				t.Fatalf("contents=%q err=%v", data, err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("temporary files leaked: %v %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestShareUploadCreateWithoutOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	// Separate handlers model independent sharing processes: publication must
+	// refuse replacing a name even without a shared commit mutex.
+	handlers := make([]http.Handler, 2)
+	for i := range handlers {
+		var err error
+		handlers[i], err = newShareHandler([]string{"dir=" + dir}, false, shareUploadOptions{enabled: true, maxBytes: 4}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	statuses := make(chan int, 2)
+	var wg sync.WaitGroup
+	for i, h := range handlers {
+		wg.Add(1)
+		go func(i int, h http.Handler) {
+			defer wg.Done()
+			body := []string{"one", "two"}[i]
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/dir/new", strings.NewReader(body)))
+			statuses <- w.Code
+		}(i, h)
+	}
+	wg.Wait()
+	a, b := <-statuses, <-statuses
+	if !(a == 201 && b == 409 || a == 409 && b == 201) {
+		t.Fatalf("statuses=%d,%d", a, b)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "new"))
+	if err != nil || (string(data) != "one" && string(data) != "two") {
+		t.Fatalf("contents=%q err=%v", data, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("temporary files leaked: %v %v", entries, err)
+	}
+}
 
 func TestShareUpload(t *testing.T) {
 	dir := t.TempDir()
@@ -21,7 +117,7 @@ func TestShareUpload(t *testing.T) {
 	}
 	alias := filepath.Join(shared, "same-inode.txt")
 	linkErr := os.Link(file, alias)
-	handler, err := newShareHandler([]string{"file=" + file, "dir=" + shared}, true, true, nil)
+	handler, err := newShareHandler([]string{"file=" + file, "dir=" + shared}, true, shareUploadOptions{enabled: true, overwrite: true, maxBytes: defaultShareUploadLimit}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

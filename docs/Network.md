@@ -444,11 +444,11 @@ webhook agent --server wss://a.abc.com/team --transport-prefix /agent/v1 \
 
 ### 上传到共享文件或目录
 
-启动 Agent 时加 `--share-upload`，为本次命令的所有 `--share` 开放 HTTP PUT。通过 HTTPS 链接上传需要更新 Hub 和 Agent，沿用原有的节点授权和链接有效期。通过已授权的 `files` 隧道上传时，只需更新发布分享的 Agent。
+启动 Agent 时加 `--share-upload`，为本次命令的所有 `--share` 开放 HTTP PUT。默认只允许在目录分享中创建新文件；覆盖现有文件（包括单文件分享）必须同时加 `--share-upload-overwrite`。通过 HTTPS 链接上传需要更新 Hub 和 Agent，沿用原有的节点授权和链接有效期。通过已授权的 `files` 隧道上传时，只需更新发布分享的 Agent。
 
 ```sh
 webhook agent --server wss://a.abc.com --id alice --token-file ./alice.token \
-  --share-link --share-upload --share-basic-auth-file ./share.auth \
+  --share-link --share-upload --share-upload-overwrite --share-basic-auth-file ./share.auth \
   --share report=./report.pdf --share dist=./dist
 ```
 
@@ -464,7 +464,13 @@ curl --fail --user team --upload-file ./local.zip "$DIST_URL/app.zip"
 
 目录分享的上传地址须在目录链接后追加一段文件名，空格等字符需做 URL 编码，例如 `/app%20latest.zip`。文件写入共享目录的第一层。创建文件返回 `201 Created`，覆盖同名普通文件或单文件分享的目标返回 `204 No Content`。目标为子目录或符号链接时返回 `409 Conflict`。Agent 需要对目标文件所在的目录有写权限，收完整个请求体后才替换目标文件。
 
-已获得链接访问权限的接收者也拥有上传权限。可用 `--share-basic-auth-file` 为链接增加账号密码验证，尤其是使用自定义或空链接 ID 时。HTTPS 上传受 Hub 的 `request_timeout` 和反向代理的请求体大小、传输时限配置约束。使用 Nginx 时，可在分享路径上按需设置 `client_max_body_size` 和 `proxy_request_buffering off`。
+单次上传默认最多 512 MiB（536870912 字节），可用 `--share-upload-max-size` 调整，0 显式取消限制，负数拒绝启动。大小选项和覆盖选项必须配合 `--share-upload`。已声明长度超限或流式读取超限均返回 413，不发布部分文件，不改动原文件，并清理暂存文件。该上限由 Agent 执行，独立于 Hook 的 `max-body-size`，对 HTTPS 分享及授权 files 隧道均生效。
+
+未启用覆盖时，已有目标返回 409，并使用硬链接发布完整新文件，防止并行上传或其他进程创建同名文件后被覆盖。目标文件系统须支持硬链接；不支持时返回 500，保留原文件，不降级为可能覆盖目标的重命名。目录仍须由可信本地用户维护；覆盖模式沿用原有原子替换与元数据保留流程。
+
+迁移旧用法：此前 `--share-upload` 自带覆盖能力，现在需要显式增加 `--share-upload-overwrite`；上传超过 512 MiB 时需调整大小上限。
+
+开启上传后，已获得链接访问权限的接收者也拥有对应上传权限；只有另外开启覆盖，才拥有覆盖权限。本轮没有增加独立的上传身份或只写账号。可用 `--share-basic-auth-file` 为链接增加账号密码验证，尤其是使用自定义或空链接 ID 时。HTTPS 上传受 Hub 的 `request_timeout` 和反向代理的请求体大小、传输时限配置约束。使用 Nginx 时，可在分享路径上按需设置 `client_max_body_size` 和 `proxy_request_buffering off`。
 
 ### 通过 Hub 连接普通 TCP 服务
 

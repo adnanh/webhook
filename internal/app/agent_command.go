@@ -47,6 +47,8 @@ func runAgentCommand(args []string, stdout, stderr io.Writer) int {
 	})
 	shareIndex := flags.Bool("share-index", false, "在各共享目录下提供只读索引，并优先预览支持的文本、PDF 和图片")
 	shareUpload := flags.Bool("share-upload", false, "允许通过 HTTP PUT 上传到本次 --share 的文件或目录")
+	shareOverwrite := flags.Bool("share-upload-overwrite", false, "允许覆盖已存在的共享文件，必须配合 --share-upload")
+	shareUploadLimit := flags.Int64("share-upload-max-size", defaultShareUploadLimit, "单次上传上限字节数，0 不限制，必须配合 --share-upload")
 	shareUser := flags.String("share-basic-user", "", "临时文件分享的 Basic Auth 用户名")
 	sharePassword := flags.String("share-basic-password", "", "临时文件分享的 Basic Auth 密码（会出现在进程参数中）")
 	shareAuthFile := flags.String("share-basic-auth-file", "", "从本地文件读取一行 Basic Auth 凭证，格式为 用户名:密码")
@@ -61,6 +63,15 @@ func runAgentCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fail := func(err error) int { fmt.Fprintln(stderr, "error:", err); return 2 }
+	uploadOptionsSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "share-upload-overwrite" || f.Name == "share-upload-max-size" {
+			uploadOptionsSet = true
+		}
+	})
+	if *shareUploadLimit < 0 || (uploadOptionsSet && !*shareUpload) {
+		return fail(errors.New("share-upload options require --share-upload and a non-negative size limit"))
+	}
 	if flags.NArg() != 0 || *lifetime <= 0 {
 		return fail(errors.New("unexpected arguments or invalid duration"))
 	}
@@ -81,7 +92,7 @@ func runAgentCommand(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		handler, err := newShareHandler(shares, *shareIndex, *shareUpload, shareAuth)
+		handler, err := newShareHandler(shares, *shareIndex, shareUploadOptions{enabled: *shareUpload, overwrite: *shareOverwrite, maxBytes: *shareUploadLimit}, shareAuth)
 		if err != nil {
 			return fail(err)
 		}

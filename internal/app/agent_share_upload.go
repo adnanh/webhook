@@ -11,8 +11,15 @@ import (
 )
 
 const shareUploadTempPrefix = ".webhook-share-upload-"
+const defaultShareUploadLimit int64 = 512 << 20
 
-func serveShareUpload(w http.ResponseWriter, r *http.Request, roots map[string]shareRoot, commit *sync.Mutex) {
+type shareUploadOptions struct {
+	enabled   bool
+	overwrite bool
+	maxBytes  int64
+}
+
+func serveShareUpload(w http.ResponseWriter, r *http.Request, roots map[string]shareRoot, commit *sync.Mutex, overwrite bool) {
 	shareName, name, hasSuffix := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	root, ok := roots[shareName]
 	if !ok || !root.dir && hasSuffix {
@@ -32,7 +39,7 @@ func serveShareUpload(w http.ResponseWriter, r *http.Request, roots map[string]s
 	} else {
 		dir, name = filepath.Dir(root.path), filepath.Base(root.path)
 	}
-	status := saveShareUpload(r, dir, name, root, commit)
+	status := saveShareUpload(r, dir, name, root, commit, overwrite)
 	if status >= http.StatusBadRequest {
 		http.Error(w, http.StatusText(status), status)
 		return
@@ -40,7 +47,7 @@ func serveShareUpload(w http.ResponseWriter, r *http.Request, roots map[string]s
 	w.WriteHeader(status)
 }
 
-func saveShareUpload(r *http.Request, dir, name string, root shareRoot, commit *sync.Mutex) int {
+func saveShareUpload(r *http.Request, dir, name string, root shareRoot, commit *sync.Mutex, overwrite bool) int {
 	// Check the resolved directory again before both staging and publishing.
 	dirUnchanged := func() bool {
 		info, err := os.Lstat(dir)
@@ -53,15 +60,16 @@ func saveShareUpload(r *http.Request, dir, name string, root shareRoot, commit *
 	if err != nil {
 		return http.StatusInternalServerError
 	}
-	published := false
 	defer func() {
-		if !published {
-			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
-		}
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
 	}()
 	n, err := io.Copy(tmp, r.Body)
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return http.StatusRequestEntityTooLarge
+		}
 		var diskErr *os.PathError
 		if errors.As(err, &diskErr) && diskErr.Path == tmp.Name() {
 			return http.StatusInternalServerError
@@ -81,6 +89,8 @@ func saveShareUpload(r *http.Request, dir, name string, root shareRoot, commit *
 	info, err := os.Lstat(target)
 	exists := err == nil
 	switch {
+	case exists && !overwrite:
+		return http.StatusConflict
 	case exists && !info.Mode().IsRegular():
 		return http.StatusConflict
 	case err != nil && !os.IsNotExist(err):
@@ -101,10 +111,20 @@ func saveShareUpload(r *http.Request, dir, name string, root shareRoot, commit *
 	if r.Context().Err() != nil {
 		return http.StatusBadRequest
 	}
-	if err := replaceHookFile(tmp.Name(), target, exists); err != nil {
+	if !overwrite {
+		// Link publishes a fully written file without replacing a name another
+		// process may have created since the existence check. Fail closed on
+		// filesystems without hard links; never fall back to a replacing rename.
+		err = os.Link(tmp.Name(), target)
+	} else {
+		err = replaceHookFile(tmp.Name(), target, exists)
+	}
+	if os.IsExist(err) {
+		return http.StatusConflict
+	}
+	if err != nil {
 		return http.StatusInternalServerError
 	}
-	published = true
 	if exists {
 		return http.StatusNoContent
 	}

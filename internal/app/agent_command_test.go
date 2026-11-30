@@ -29,7 +29,7 @@ func TestTemporaryShares(t *testing.T) {
 	if err := os.WriteFile(file, []byte("abcdef"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := newShareHandler([]string{"pkg=" + file, "dist=" + dir}, false, false, nil)
+	handler, err := newShareHandler([]string{"pkg=" + file, "dist=" + dir}, false, shareUploadOptions{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +95,20 @@ func TestTemporaryAgentShareLinkIDValidation(t *testing.T) {
 		if code := runAgentCommand(append([]string{"--share", "pkg=unused"}, args...), io.Discard, &stderr); code != 2 ||
 			!strings.Contains(stderr.String(), "share-link-id requires") {
 			t.Errorf("expected link ID validation for %v, got exit %d: %s", args, code, &stderr)
+		}
+	}
+}
+
+func TestTemporaryAgentUploadOptionValidation(t *testing.T) {
+	for _, args := range [][]string{
+		{"--share-upload-overwrite"},
+		{"--share-upload-max-size", "0"},
+		{"--share-upload", "--share-upload-max-size", "-1"},
+	} {
+		var stderr bytes.Buffer
+		code := runAgentCommand(args, io.Discard, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "share-upload options require") {
+			t.Fatalf("args=%v code=%d stderr=%s", args, code, &stderr)
 		}
 	}
 }
@@ -313,7 +327,7 @@ hub:
 	}
 	defer basicOutput.Close()
 	start(basicOutput, "agent", "--server", serverURL, "--id", "temp", "--transport-prefix", "/agent/v1",
-		"--token-env", "NETWORK_CLI_TEST_TOKEN", "--share-link", "--share-link-id", "release-demo", "--share-index", "--share-upload",
+		"--token-env", "NETWORK_CLI_TEST_TOKEN", "--share-link", "--share-link-id", "release-demo", "--share-index", "--share-upload", "--share-upload-overwrite", "--share-upload-max-size", "32",
 		"--share", "dist="+shared, "--share", "pkg="+file,
 		"--share-basic-user", "team", "--share-basic-password", "test-password", "--duration", "30s")
 	basicLinks := readAgentShareLinks(t, basicOutput.Name(), 2)
@@ -442,6 +456,18 @@ hub:
 	}
 	if status, _, body := download("GET", basicLinks[1], ""); status != 200 || body != "new file contents" {
 		t.Fatalf("single-file download after upload: %d %q", status, body)
+	}
+	for _, chunked := range []bool{false, true} {
+		var body io.Reader = strings.NewReader(strings.Repeat("x", 33))
+		if chunked {
+			body = io.NopCloser(body)
+		}
+		if status, _, response := shareRequest("PUT", basicLinks[1], "", body); status != 413 {
+			t.Fatalf("oversized upload through Hub (chunked=%v): %d %q", chunked, status, response)
+		}
+		if status, _, body := download("GET", basicLinks[1], ""); status != 200 || body != "new file contents" {
+			t.Fatalf("oversized upload changed original: %d %q", status, body)
+		}
 	}
 	uploadedLink := basicLink + "/incoming%20file.txt"
 	if status, _, body := shareRequest("PUT", uploadedLink, "", io.NopCloser(strings.NewReader("directory upload"))); status != 201 {

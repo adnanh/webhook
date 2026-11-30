@@ -58,7 +58,10 @@ type shareRoot struct {
 	uploadDirInfo os.FileInfo
 }
 
-func newShareHandler(values []string, index, upload bool, auth *shareBasicAuth) (http.Handler, error) {
+func newShareHandler(values []string, index bool, upload shareUploadOptions, auth *shareBasicAuth) (http.Handler, error) {
+	if upload.maxBytes < 0 || (upload.overwrite && !upload.enabled) {
+		return nil, errors.New("invalid share upload options")
+	}
 	roots := make(map[string]shareRoot, len(values))
 	for _, value := range values {
 		name, path, ok := strings.Cut(value, "=")
@@ -84,7 +87,7 @@ func newShareHandler(values []string, index, upload bool, auth *shareBasicAuth) 
 			return nil, errors.New("share must be a regular file or directory")
 		}
 		root := shareRoot{path: path, dir: info.IsDir()}
-		if upload {
+		if upload.enabled {
 			root.uploadDirInfo = info
 			if !root.dir {
 				root.uploadDirInfo, err = os.Stat(filepath.Dir(path))
@@ -96,13 +99,13 @@ func newShareHandler(values []string, index, upload bool, auth *shareBasicAuth) 
 		roots[name] = root
 	}
 	allow := "GET, HEAD"
-	if upload {
+	if upload.enabled {
 		allow += ", PUT"
 	}
 	var uploadCommit sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !(upload && r.Method == http.MethodPut) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !(upload.enabled && r.Method == http.MethodPut) {
 			w.Header().Set("Allow", allow)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -113,7 +116,14 @@ func newShareHandler(values []string, index, upload bool, auth *shareBasicAuth) 
 			return
 		}
 		if r.Method == http.MethodPut {
-			serveShareUpload(w, r, roots, &uploadCommit)
+			if upload.maxBytes > 0 {
+				if r.ContentLength > upload.maxBytes {
+					http.Error(w, "upload too large", http.StatusRequestEntityTooLarge)
+					return
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, upload.maxBytes)
+			}
+			serveShareUpload(w, r, roots, &uploadCommit, upload.overwrite)
 			return
 		}
 		file, info := openShareFile(r.URL.Path, roots)
