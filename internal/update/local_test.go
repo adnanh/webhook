@@ -18,7 +18,7 @@ func TestLocalUpdateAndRollback(t *testing.T) {
 	source := filepath.Join(dir, "candidate")
 	stateDir := filepath.Join(dir, "state")
 	for path, version := range map[string]string{target: current, source: next} {
-		script := fmt.Sprintf("#!/bin/sh\nprintf 'webhook version %%s\\n' '%s'\n", version)
+		script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = -build-info ]; then echo 'flag provided but not defined: -build-info' >&2; exit 2; fi\nprintf 'webhook version %%s\\n' '%s'\n", version)
 		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}

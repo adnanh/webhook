@@ -96,7 +96,7 @@ func TestApplyAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary := []byte("#!/bin/sh\necho 'webhook version 2.8.4'\n")
+	binary := []byte("#!/bin/sh\nif [ \"$1\" = -build-info ]; then echo 'flag provided but not defined: -build-info' >&2; exit 2; fi\necho 'webhook version 2.8.4'\n")
 	archive := testArchive(t, runtime.GOOS, runtime.GOARCH, binary)
 	digest := sha256.Sum256(archive)
 	asset := Asset{
@@ -125,14 +125,14 @@ func TestApplyAndRollback(t *testing.T) {
 
 	directory := t.TempDir()
 	target := filepath.Join(directory, "webhook")
-	oldBinary := []byte("#!/bin/sh\necho 'webhook version 2.8.3'\n")
+	oldBinary := []byte("#!/bin/sh\nif [ \"$1\" = -build-info ]; then echo 'flag provided but not defined: -build-info' >&2; exit 2; fi\necho 'webhook version 2.8.3'\n")
 	if err := os.WriteFile(target, oldBinary, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	client := Client{
 		Repository: DefaultRepository,
-		Version:    "2.8.3",
+		Version:    "1.0.0", // The caller differs from the installed target.
 		PublicKey:  base64.StdEncoding.EncodeToString(publicKey),
 		HTTPClient: server.Client(),
 		BaseURL:    server.URL,
@@ -143,6 +143,9 @@ func TestApplyAndRollback(t *testing.T) {
 	}
 	if state.InstalledVersion != "v2.8.4" {
 		t.Fatalf("installed version = %q", state.InstalledVersion)
+	}
+	if state.CurrentVersion != "2.8.3" {
+		t.Fatalf("backup used caller version instead of target identity: %+v", state)
 	}
 	got, err := os.ReadFile(target)
 	if err != nil {

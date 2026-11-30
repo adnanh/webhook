@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 )
 
@@ -28,18 +26,21 @@ func CheckLocal(ctx context.Context, source, target string) (Result, error) {
 }
 
 func checkLocalVersions(ctx context.Context, source, target string) (Result, error) {
-	current, err := localVersion(ctx, target)
+	current, err := inspectExecutable(ctx, target)
 	if err != nil {
 		return Result{}, err
 	}
-	candidate, err := localVersion(ctx, source)
+	candidate, err := inspectExecutable(ctx, source)
 	if err != nil {
 		return Result{}, err
+	}
+	if current.BinaryType != candidate.BinaryType {
+		return Result{}, fmt.Errorf("build type change from %s to %s requires explicit migration", current.BinaryType, candidate.BinaryType)
 	}
 	return Result{
-		CurrentVersion: current,
-		LatestVersion:  candidate,
-		Available:      CompareVersions(candidate, current) > 0,
+		CurrentVersion: current.Version,
+		LatestVersion:  candidate.Version,
+		Available:      CompareVersions(candidate.Version, current.Version) > 0,
 		CheckedAt:      time.Now().UTC(),
 	}, nil
 }
@@ -118,25 +119,6 @@ func ApplyLocal(ctx context.Context, source, target, stateDir string) (State, er
 }
 
 func localVersion(ctx context.Context, path string) (string, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file", path)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	output, err := exec.CommandContext(ctx, path, "-version").Output()
-	if err != nil {
-		return "", fmt.Errorf("read webhook version from %s: %w", path, err)
-	}
-	version, found := strings.CutPrefix(strings.TrimSpace(string(output)), "webhook version ")
-	if !found || strings.ContainsAny(version, " \t\r\n") {
-		return "", fmt.Errorf("%s did not report a webhook version", path)
-	}
-	if _, valid := parseVersion(version); !valid {
-		return "", fmt.Errorf("%s reported an invalid webhook version %q", path, version)
-	}
-	return version, nil
+	identity, err := inspectExecutable(ctx, path)
+	return identity.Version, err
 }

@@ -64,7 +64,7 @@ webhook -version
 
 `-build-info`（也接受 `--build-info`）输出单个 JSON 对象，然后退出，不加载 Hook、不监听端口、不创建 PID 或运行控制资源。JSON 字段为：`schemaVersion`（当前 1）、`product`（webhook）、`version`、`binaryType`（当前 full）、`os`、`arch` 和 `repository`。查询在服务参数校验前执行，但显式提供的总配置仍须可读取和解析；更新器应单独调用该参数。它不能与 `-version` 或 `-list-cipher-suites` 同时使用。
 
-两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。当前尚未提供 hub、agent、纯 webhook 的独立构建，因此身份始终为 full，也没有设置类型的运行参数。身份用于后续制品选择与核对，不代替签名与哈希验证；当前更新器仍沿用已有版本探测，本节点不改变更新协议。
+两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。当前尚未提供 hub、agent、纯 webhook 的独立构建，因此身份始终为 full，也没有设置类型的运行参数。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询；发布清单仍沿用现有格式，类型化清单和强制跨类型变更参数尚未实现。
 
 ## 历史版本迁移
 
@@ -174,6 +174,10 @@ webhook update rollback --state-dir /var/lib/webhook/update
 
 更新机制下载对应 GOOS/GOARCH 的归档，校验 SHA256、检查更新清单 Ed25519 签名（有内置公钥时），执行新二进制确认版本，再替换目标，并保存 `<目标>.previous` 与状态文件。目标目录和状态目录都需相应读写权限。未内置受信公钥时 check 可查询，但 apply 默认拒绝；`--allow-unsigned` 是显式跳过清单签名信任的降级选项，不建议日常启用。有公钥而签名无效时应查清原因。
 
+更新探测优先执行 `-build-info`，要求 schemaVersion=1、产品为 webhook、类型属于 full/webhook/hub/agent，并校验版本、仓库格式及当前系统/架构。只有探测以退出码 2 明确报告 `flag provided but not defined: -build-info` 且 stdout 为空时，才回退到 `-version`；旧版必须报告有效的 `webhook version ...`，按 full 兼容。旧版无法提供结构化平台信息，因此以可在本机执行为兼容前提，不宣称完成了平台身份核验。损坏 JSON、不支持的身份版本、未知产品或类型、平台不符及其他执行错误不会回退。每个程序的探测预算为 5 秒，stdout/stderr 各最多保留 64 KiB，进程退出或取消后的管道等待最多额外 1 秒。
+
+当前在线清单仅支持 full：在线更新会核对被替换程序的真实身份，非 full 目标或候选文件会被拒绝；版本须与清单精确匹配（允许 v 前缀差异），不能仅包含目标版本号。备份记录的原版本来自被替换程序。当前版本的检查与更新可用性判断仍沿用原有入口，完整的目标版本选择将随类型化清单统一。
+
 应用/回滚不会自动重启已运行服务，之后执行对应服务管理命令，例如 `sudo systemctl restart webhook`。Windows 文件替换采用平台专用流程，仍需确认服务重启成功。不要同时执行多个更新/回滚操作。
 
 Admin 只提供认证后的状态和检查，不提供安装接口。`update-enabled: false` 禁用 Admin 检查，并不禁用独立 CLI 子命令。
@@ -198,7 +202,7 @@ make build-dev VERSION=0.2.0 BUILD_ID=t20261123153001
 /usr/local/bin/webhook update rollback --state-dir /var/lib/webhook/update
 ```
 
-本地检查和安装全程使用本机文件。只传入自己构建或已验证来源的二进制，因为命令会执行它的 `-version`。检查按 SemVer 报告是否有更高版本，显式安装也允许同版本重装或降级，默认要求确认。`--file` 接收解包后的二进制路径。`--self` 从新二进制启动，必须指定已安装程序的路径。两种安装方式共用备份和回滚流程，完成后重启服务。在 Windows 上，若安装目标正在被服务占用，先停止服务，再从新二进制运行 `--self`。
+本地检查和安装全程使用本机文件。只传入自己构建或已验证来源的二进制，因为命令会执行它的 `-version`。检查按 SemVer 报告是否有更高版本，显式安装也允许同版本重装或降级，默认要求确认。本地检查和安装均比较目标与候选的实际构建类型；跨类型当前拒绝，强制类型切换参数留待后续实现。`--file` 接收解包后的二进制路径。`--self` 从新二进制启动，必须指定已安装程序的路径。两种安装方式共用备份和回滚流程，完成后重启服务。在 Windows 上，若安装目标正在被服务占用，先停止服务，再从新二进制运行 `--self`。
 
 ## 排错表
 

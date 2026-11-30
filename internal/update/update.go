@@ -14,7 +14,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -173,6 +172,17 @@ func (c *Client) Apply(ctx context.Context, options ApplyOptions) (State, error)
 	if err != nil {
 		return State{}, err
 	}
+	currentVersion := c.Version
+	if !options.SkipProbe {
+		installed, err := inspectExecutable(ctx, target)
+		if err != nil {
+			return State{}, fmt.Errorf("inspect update target: %w", err)
+		}
+		if installed.BinaryType != buildinfo.TypeFull {
+			return State{}, errors.New("current release manifest only supports full builds")
+		}
+		currentVersion = installed.Version
+	}
 	stateDir, err := prepareStateDir(options.StateDir)
 	if err != nil {
 		return State{}, err
@@ -210,12 +220,12 @@ func (c *Client) Apply(ctx context.Context, options ApplyOptions) (State, error)
 		return State{}, fmt.Errorf("set update binary permissions: %w", err)
 	}
 	if !options.SkipProbe {
-		if err := probeBinary(newBinary, result.Manifest.Version); err != nil {
+		if err := probeBinary(ctx, newBinary, result.Manifest.Version); err != nil {
 			return State{}, err
 		}
 	}
 
-	return installBinary(newBinary, target, stateDir, c.Version, result.Manifest.Version, strings.ToLower(asset.SHA256))
+	return installBinary(newBinary, target, stateDir, currentVersion, result.Manifest.Version, strings.ToLower(asset.SHA256))
 }
 
 func prepareStateDir(directory string) (string, error) {
@@ -563,14 +573,16 @@ func resolveTarget(target string) (string, error) {
 	return target, nil
 }
 
-func probeBinary(path, expectedVersion string) error {
-	command := exec.Command(path, "-version")
-	output, err := command.CombinedOutput()
+func probeBinary(ctx context.Context, path, expectedVersion string) error {
+	identity, err := inspectExecutable(ctx, path)
 	if err != nil {
-		return fmt.Errorf("run downloaded executable: %w", err)
+		return err
 	}
-	if !strings.Contains(string(output), strings.TrimPrefix(expectedVersion, "v")) {
-		return fmt.Errorf("downloaded executable reported an unexpected version: %s", strings.TrimSpace(string(output)))
+	if identity.BinaryType != buildinfo.TypeFull {
+		return errors.New("downloaded executable is not a full build")
+	}
+	if strings.TrimPrefix(identity.Version, "v") != strings.TrimPrefix(expectedVersion, "v") {
+		return errors.New("downloaded executable reported an unexpected version")
 	}
 	return nil
 }
