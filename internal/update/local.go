@@ -13,7 +13,7 @@ import (
 )
 
 // CheckLocal runs the trusted local candidate and installed binary to read their versions.
-func CheckLocal(ctx context.Context, source, target string) (Result, error) {
+func CheckLocal(ctx context.Context, source, target string, options ...TypeChangeOptions) (Result, error) {
 	target, err := resolveTarget(target)
 	if err != nil {
 		return Result{}, err
@@ -22,10 +22,10 @@ func CheckLocal(ctx context.Context, source, target string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return checkLocalVersions(ctx, source, target)
+	return checkLocalVersions(ctx, source, target, options...)
 }
 
-func checkLocalVersions(ctx context.Context, source, target string) (Result, error) {
+func checkLocalVersions(ctx context.Context, source, target string, options ...TypeChangeOptions) (Result, error) {
 	current, err := inspectExecutable(ctx, target)
 	if err != nil {
 		return Result{}, err
@@ -34,24 +34,37 @@ func checkLocalVersions(ctx context.Context, source, target string) (Result, err
 	if err != nil {
 		return Result{}, err
 	}
-	if current.BinaryType != candidate.BinaryType {
-		return Result{}, fmt.Errorf("build type change from %s to %s requires explicit migration", current.BinaryType, candidate.BinaryType)
+	var o TypeChangeOptions
+	if len(options) > 0 {
+		o = options[0]
 	}
-	return Result{
+	wanted, err := selectedType(current.BinaryType, o)
+	if err != nil {
+		return Result{}, err
+	}
+	if candidate.BinaryType != wanted {
+		return Result{}, fmt.Errorf("candidate type %s does not match selected type %s", candidate.BinaryType, wanted)
+	}
+	return Result{CurrentType: current.BinaryType, LatestType: candidate.BinaryType,
 		CurrentVersion: current.Version,
 		LatestVersion:  candidate.Version,
-		Available:      CompareVersions(candidate.Version, current.Version) > 0,
+		Available:      CompareVersions(candidate.Version, current.Version) > 0 || candidate.BinaryType != current.BinaryType,
 		CheckedAt:      time.Now().UTC(),
 	}, nil
 }
 
 // ApplyLocal explicitly installs a trusted local binary, including a same-version
 // build or downgrade. The staged copy is probed before it replaces the target.
-func ApplyLocal(ctx context.Context, source, target, stateDir string) (State, error) {
+func ApplyLocal(ctx context.Context, source, target, stateDir string, options ...TypeChangeOptions) (State, error) {
 	target, err := resolveTarget(target)
 	if err != nil {
 		return State{}, err
 	}
+	unlock, err := acquireUpdateLock(target + ".update.lock")
+	if err != nil {
+		return State{}, err
+	}
+	defer unlock()
 	sourceInfo, err := os.Stat(source)
 	if err != nil {
 		return State{}, err
@@ -107,15 +120,27 @@ func ApplyLocal(ctx context.Context, source, target, stateDir string) (State, er
 	if err := staged.Close(); err != nil {
 		return State{}, err
 	}
-	result, err := checkLocalVersions(ctx, staged.Name(), target)
+	result, err := checkLocalVersions(ctx, staged.Name(), target, options...)
 	if err != nil {
+		return State{}, err
+	}
+	var o TypeChangeOptions
+	if len(options) > 0 {
+		o = options[0]
+	}
+	if err := checkTypeMigration(staged.Name(), result.CurrentType, result.LatestType, o); err != nil {
 		return State{}, err
 	}
 	stateDir, err = prepareStateDir(stateDir)
 	if err != nil {
 		return State{}, err
 	}
-	return installBinary(staged.Name(), target, stateDir, result.CurrentVersion, result.LatestVersion, hex.EncodeToString(hash.Sum(nil)))
+	unlockState, err := acquireStateLock(stateDir)
+	if err != nil {
+		return State{}, err
+	}
+	defer unlockState()
+	return installBinary(staged.Name(), target, stateDir, result.CurrentVersion, result.LatestVersion, hex.EncodeToString(hash.Sum(nil)), result.CurrentType, result.LatestType)
 }
 
 func localVersion(ctx context.Context, path string) (string, error) {

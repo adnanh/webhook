@@ -6,10 +6,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xtulnx/webhook/internal/buildinfo"
 	webhookupdate "github.com/xtulnx/webhook/internal/update"
 )
 
 type adminUpdateStatus struct {
+	CurrentType    string `json:"currentType"`
+	LatestType     string `json:"latestType,omitempty"`
 	Enabled        bool   `json:"enabled"`
 	Repository     string `json:"repository"`
 	CurrentVersion string `json:"currentVersion"`
@@ -38,6 +41,7 @@ func adminUpdateStatusSnapshot() adminUpdateStatus {
 	status.Enabled = *updateEnabled
 	status.Repository = *updateRepository
 	status.CurrentVersion = version
+	status.CurrentType = buildinfo.Current(version).BinaryType
 	return status
 }
 
@@ -65,6 +69,8 @@ func adminUpdateCheckHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	status := adminUpdateStatus{
+		CurrentType:    result.CurrentType,
+		LatestType:     result.LatestType,
 		CurrentVersion: result.CurrentVersion,
 		LatestVersion:  result.LatestVersion,
 		Available:      result.Available,

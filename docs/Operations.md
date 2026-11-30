@@ -64,7 +64,7 @@ webhook -version
 
 `-build-info`（也接受 `--build-info`）输出单个 JSON 对象，然后退出，不加载 Hook、不监听端口、不创建 PID 或运行控制资源。JSON 字段为：`schemaVersion`（当前 1）、`product`（webhook）、`version`、`binaryType`（当前 full）、`os`、`arch` 和 `repository`。查询在服务参数校验前执行，但显式提供的总配置仍须可读取和解析；更新器应单独调用该参数。它不能与 `-version` 或 `-list-cipher-suites` 同时使用。
 
-两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。当前尚未提供 hub、agent、纯 webhook 的独立构建，因此身份始终为 full，也没有设置类型的运行参数。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询；发布清单仍沿用现有格式，类型化清单和强制跨类型变更参数尚未实现。
+两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。当前尚未提供 hub、agent、纯 webhook 的独立构建，因此身份始终为 full，也没有设置类型的运行参数。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询、类型化清单和显式类型变更协议；独立构建及安装脚本的类型选择仍待实施，当前发行产物只有 full。
 
 ## 历史版本迁移
 
@@ -176,9 +176,9 @@ webhook update rollback --state-dir /var/lib/webhook/update
 
 更新探测优先执行 `-build-info`，要求 schemaVersion=1、产品为 webhook、类型属于 full/webhook/hub/agent，并校验版本、仓库格式及当前系统/架构。只有探测以退出码 2 明确报告 `flag provided but not defined: -build-info` 且 stdout 为空时，才回退到 `-version`；旧版必须报告有效的 `webhook version ...`，按 full 兼容。旧版无法提供结构化平台信息，因此以可在本机执行为兼容前提，不宣称完成了平台身份核验。损坏 JSON、不支持的身份版本、未知产品或类型、平台不符及其他执行错误不会回退。每个程序的探测预算为 5 秒，stdout/stderr 各最多保留 64 KiB，进程退出或取消后的管道等待最多额外 1 秒。
 
-当前在线清单仅支持 full：在线更新会核对被替换程序的真实身份，非 full 目标或候选文件会被拒绝；版本须与清单精确匹配（允许 v 前缀差异），不能仅包含目标版本号。备份记录的原版本来自被替换程序。当前版本的检查与更新可用性判断仍沿用原有入口，完整的目标版本选择将随类型化清单统一。
+在线检查和应用默认读取被替换程序的真实版本与类型，`check --target` 也适用。默认保持类型，缺少对应系统/架构/类型的产物即失败，不回退为 full。新客户端优先读取 `update-manifest-v2.json`（schemaVersion=2，每项明确 `binaryType`）；仅该文件返回 HTTP 404 时读取旧 `update-manifest.json`（schemaVersion=1，仅 full）。格式错误、签名错误及其他 HTTP 错误不会降级。两个清单分别使用同名 `.sig` 签名；发行流程保留原 full 归档名和旧清单，兼容历史更新器。候选程序的版本须与清单精确匹配（允许 v 前缀差异），类型也须匹配所选制品。备份状态的原版本和类型来自被替换程序。当前发行流程仍只生成 full 产物。
 
-应用/回滚不会自动重启已运行服务，之后执行对应服务管理命令，例如 `sudo systemctl restart webhook`。Windows 文件替换采用平台专用流程，仍需确认服务重启成功。不要同时执行多个更新/回滚操作。
+应用/回滚不会自动重启已运行服务，之后执行对应服务管理命令，例如 `sudo systemctl restart webhook`。Windows 文件替换采用平台专用流程，仍需确认服务重启成功。在线应用、本地应用和回滚共用目标目录下的 `<目标>.update.lock` 与状态目录下的 `.webhook-update.lock`，并发操作直接报错。不同目标应使用不同状态目录。进程异常退出可能残留锁；确认没有更新进程后可删除报错中给出的锁文件。安装脚本暂未接入此锁，仍须避免与其他更新操作同时运行。
 
 Admin 只提供认证后的状态和检查，不提供安装接口。`update-enabled: false` 禁用 Admin 检查，并不禁用独立 CLI 子命令。
 
@@ -193,6 +193,21 @@ make build-dev VERSION=0.2.0 BUILD_ID=t20261123153001
 
 `build-dev` 默认用 UTC 编译时间（精确到秒）生成类似 `0.2.0-dev.t20261123153000` 的版本。同一基础版本下，时间越晚的测试构建排序越高，同秒连续构建时可显式指定更大的、同格式的 `BUILD_ID`。正式版 `0.2.0` 排在该系列测试版之后。如果已经安装了正式版 `0.2.0`，想让检查提示更新，可以使用下一版本的测试构建，例如 `make build-dev VERSION=0.2.1`。SemVer 的 `+时间` 构建元数据不参与排序。直接用 Go 构建也可以注入版本，例如 `go build -ldflags '-X main.version=0.2.0' ./cmd/webhook`。
 
+### 显式切换构建类型
+
+以下协议已接入更新器，实际切换还需要对应类型的真实构建；当前发行版本仍只有 full。
+
+```sh
+webhook update check --target /usr/local/bin/webhook --type hub
+webhook update apply --target /usr/local/bin/webhook --type hub --force-type-change \
+  --migration-config /etc/webhook/hub.yaml --working-directory /var/lib/webhook \
+  --state-dir /var/lib/webhook/update
+```
+
+本地 `--file` 和新程序的 `--self --target` 使用相同类型参数。同版本可显式切换类型，强制参数不会跳过签名、哈希、身份或迁移配置检查。必须提供重启后实际使用的总配置和工作目录：检查配置字段类型、组网角色/凭据和 Hook 来源，hub 拒绝本地 Hook 来源，webhook 拒绝组网配置，agent 拒绝 Hub/both 配置。此检查不执行命令，也不保证业务健康。
+
+类型变更不会改写配置、工作目录或服务启动参数。当前迁移检查覆盖所提供的总配置，尚不能核对外部服务管理器的额外命令行覆盖项；部署需要额外启动参数时，应先统一到总配置并核对服务实际启动方式，再切换。更新状态记录前后类型；回滚核验备份的版本、类型和平台后恢复。历史无类型状态按 full 兼容，错误身份不会被恢复。回滚程序不会还原用户另行修改的配置或服务参数，重启前须恢复与原类型匹配的部署配置。
+
 ### 从本地二进制更新
 
 ```sh
@@ -202,7 +217,7 @@ make build-dev VERSION=0.2.0 BUILD_ID=t20261123153001
 /usr/local/bin/webhook update rollback --state-dir /var/lib/webhook/update
 ```
 
-本地检查和安装全程使用本机文件。只传入自己构建或已验证来源的二进制，因为命令会执行它的 `-version`。检查按 SemVer 报告是否有更高版本，显式安装也允许同版本重装或降级，默认要求确认。本地检查和安装均比较目标与候选的实际构建类型；跨类型当前拒绝，强制类型切换参数留待后续实现。`--file` 接收解包后的二进制路径。`--self` 从新二进制启动，必须指定已安装程序的路径。两种安装方式共用备份和回滚流程，完成后重启服务。在 Windows 上，若安装目标正在被服务占用，先停止服务，再从新二进制运行 `--self`。
+本地检查和安装全程使用本机文件。只传入自己构建或已验证来源的二进制，因为命令会执行它的身份查询参数。检查按 SemVer 报告是否有更高版本，显式安装也允许同版本重装或降级，默认要求确认。本地检查和安装均比较目标与候选的实际构建类型，默认保持目标类型；`check --type` 可以预览其他类型。应用时跨类型必须同时指定 `--type` 与 `--force-type-change`，`--yes` 只跳过交互。`--file` 接收解包后的二进制路径。`--self` 从新二进制启动，必须指定已安装程序的路径。两种安装方式共用备份和回滚流程，完成后重启服务。在 Windows 上，若安装目标正在被服务占用，先停止服务，再从新二进制运行 `--self`。
 
 ## 排错表
 

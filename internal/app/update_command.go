@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xtulnx/webhook/internal/buildinfo"
 	webhookupdate "github.com/xtulnx/webhook/internal/update"
 )
 
@@ -33,9 +34,20 @@ func newUpdateClient(repository string) *webhookupdate.Client {
 	return &webhookupdate.Client{
 		Repository: repository,
 		Version:    version,
+		BinaryType: buildinfo.Current(version).BinaryType,
 		PublicKey:  updateManifestPublicKey,
 		HTTPClient: &http.Client{Timeout: 30 * time.Second},
 	}
+}
+
+func newTargetUpdateClient(repository, target string) (*webhookupdate.Client, error) {
+	identity, err := webhookupdate.ReadIdentity(context.Background(), target)
+	if err != nil {
+		return nil, err
+	}
+	client := newUpdateClient(repository)
+	client.Version, client.BinaryType = identity.Version, identity.BinaryType
+	return client, nil
 }
 
 func runUpdateCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -72,7 +84,8 @@ func runUpdateCheck(args []string, stdout, stderr io.Writer) int {
 	repository := flags.String("repository", webhookupdate.DefaultRepository, "GitHub 仓库（所有者/仓库名）")
 	requestedVersion := flags.String("version", "", "发布版本号，默认使用最新版本")
 	file := flags.String("file", "", "受信任的本地 webhook 二进制路径")
-	target := flags.String("target", "", "本地检查时的已安装二进制路径，默认为当前程序")
+	target := flags.String("target", "", "要检查的已安装二进制路径，默认为当前程序")
+	kind := flags.String("type", "", "要检查的构建类型，默认保持目标程序的类型")
 	jsonOutput := flags.Bool("json", false, "以 JSON 格式输出结果")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -87,6 +100,10 @@ func runUpdateCheck(args []string, stdout, stderr io.Writer) int {
 	if invalidLocalSource(flags, *file, stderr) {
 		return 2
 	}
+	if *kind != "" && !webhookupdate.ValidBinaryType(*kind) {
+		fmt.Fprintln(stderr, "未知构建类型")
+		return 2
+	}
 
 	var result webhookupdate.Result
 	var err error
@@ -95,13 +112,15 @@ func runUpdateCheck(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "--file cannot be combined with --version or --repository")
 			return 2
 		}
-		result, err = webhookupdate.CheckLocal(context.Background(), *file, *target)
+		result, err = webhookupdate.CheckLocal(context.Background(), *file, *target, webhookupdate.TypeChangeOptions{BinaryType: *kind, ForceTypeChange: *kind != ""})
 	} else {
-		if *target != "" {
-			fmt.Fprintln(stderr, "--target requires --file for update check")
-			return 2
+		client, e := newTargetUpdateClient(*repository, *target)
+		if e != nil {
+			err = e
+		} else {
+			client.TargetType = *kind
+			result, err = client.Check(context.Background(), *requestedVersion)
 		}
-		result, err = newUpdateClient(*repository).Check(context.Background(), *requestedVersion)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "update check failed:", err)
@@ -117,8 +136,8 @@ func runUpdateCheck(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	fmt.Fprintf(stdout, "Current version: %s\n", result.CurrentVersion)
-	fmt.Fprintf(stdout, "Latest version:  %s\n", result.LatestVersion)
+	fmt.Fprintf(stdout, "Current version: %s (%s)\n", result.CurrentVersion, result.CurrentType)
+	fmt.Fprintf(stdout, "Latest version:  %s (%s)\n", result.LatestVersion, result.LatestType)
 	if result.Available {
 		fmt.Fprintln(stdout, "Update available: yes")
 	} else {
@@ -147,6 +166,10 @@ func runUpdateApply(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	stateDir := flags.String("state-dir", "", "更新状态目录，默认为当前工作目录")
 	yes := flags.Bool("yes", false, "直接应用更新，跳过交互确认")
 	allowUnsigned := flags.Bool("allow-unsigned", false, "允许在未配置签名公钥时应用未经验证的更新清单")
+	kind := flags.String("type", "", "目标构建类型，默认保持被替换程序的类型")
+	forceType := flags.Bool("force-type-change", false, "显式允许跨类型变更，须同时指定 type 与迁移配置")
+	migrationConfig := flags.String("migration-config", "", "跨类型变更后将使用的实际总配置文件，不自动改写")
+	migrationDirectory := flags.String("working-directory", "", "跨类型变更后的实际工作目录，不自动修改服务参数")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -160,6 +183,18 @@ func runUpdateApply(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	if invalidLocalSource(flags, *file, stderr) {
 		return 2
 	}
+	if *kind != "" && !webhookupdate.ValidBinaryType(*kind) {
+		fmt.Fprintln(stderr, "未知构建类型")
+		return 2
+	}
+
+	if *forceType && *kind == "" || *migrationConfig != "" && !*forceType || *migrationDirectory != "" && *migrationConfig == "" {
+		fmt.Fprintln(stderr, "类型变更参数不完整，需要 type、force-type-change 和迁移配置上下文")
+		return 2
+	}
+	typeOptions := webhookupdate.TypeChangeOptions{BinaryType: *kind, ForceTypeChange: *forceType, ValidateTypeChange: func(_ string, kind string) error {
+		return validateUpdateMigration(*migrationConfig, *migrationDirectory, kind)
+	}}
 
 	if *self || *file != "" {
 		if (*self && (*file != "" || *target == "")) || *requestedVersion != "" ||
@@ -186,14 +221,41 @@ func runUpdateApply(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 			fmt.Fprintln(stderr, "resolve update source:", err)
 			return 1
 		}
+		preview, e := webhookupdate.CheckLocal(context.Background(), source, destination, typeOptions)
+		if e != nil {
+			fmt.Fprintln(stderr, "update check failed:", e)
+			return 1
+		}
+		if preview.CurrentType != preview.LatestType {
+			if err := validateUpdateMigration(*migrationConfig, *migrationDirectory, preview.LatestType); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+		}
+		fmt.Fprintf(stdout, "Build type: %s -> %s\n", preview.CurrentType, preview.LatestType)
 		if !*yes && !confirmUpdate(stdin, stdout, fmt.Sprintf("Install trusted local binary %q over %q (including a same version or downgrade)?", source, destination)) {
 			return 0
 		}
-		state, err := webhookupdate.ApplyLocal(context.Background(), source, destination, *stateDir)
+		state, err := webhookupdate.ApplyLocal(context.Background(), source, destination, *stateDir, typeOptions)
 		return writeUpdateOutcome(state, err, stdout, stderr)
 	}
 
-	client := newUpdateClient(*repository)
+	client, err := newTargetUpdateClient(*repository, *target)
+	if err != nil {
+		fmt.Fprintln(stderr, "inspect update target:", err)
+		return 1
+	}
+	if *kind != "" && *kind != client.BinaryType {
+		if !*forceType {
+			fmt.Fprintln(stderr, "类型变更需要 --type 和 --force-type-change")
+			return 2
+		}
+		if err := validateUpdateMigration(*migrationConfig, *migrationDirectory, *kind); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	client.TargetType = *kind
 	result, err := client.Check(context.Background(), *requestedVersion)
 	if err != nil {
 		fmt.Fprintln(stderr, "update check failed:", err)
@@ -204,18 +266,19 @@ func runUpdateApply(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		return 1
 	}
 	if *requestedVersion == "" && !result.Available {
-		fmt.Fprintf(stdout, "webhook %s is already up to date.\n", version)
+		fmt.Fprintf(stdout, "webhook %s (%s) is already up to date.\n", result.CurrentVersion, result.CurrentType)
 		return 0
 	}
-	if !*yes && !confirmUpdate(stdin, stdout, fmt.Sprintf("Replace webhook %s with %s?", version, result.LatestVersion)) {
+	if !*yes && !confirmUpdate(stdin, stdout, fmt.Sprintf("Replace webhook %s (%s) with %s (%s)?", result.CurrentVersion, result.CurrentType, result.LatestVersion, result.LatestType)) {
 		return 0
 	}
 
 	state, err := client.Apply(context.Background(), webhookupdate.ApplyOptions{
-		Version:       result.LatestVersion,
-		Target:        *target,
-		StateDir:      *stateDir,
-		AllowUnsigned: *allowUnsigned,
+		TypeChangeOptions: typeOptions,
+		Version:           result.LatestVersion,
+		Target:            *target,
+		StateDir:          *stateDir,
+		AllowUnsigned:     *allowUnsigned,
 	})
 	return writeUpdateOutcome(state, err, stdout, stderr)
 }
@@ -252,7 +315,7 @@ func writeUpdateOutcome(state webhookupdate.State, err error, stdout, stderr io.
 		fmt.Fprintln(stderr, "update failed:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "Updated webhook from %s to %s.\n", state.CurrentVersion, state.InstalledVersion)
+	fmt.Fprintf(stdout, "Updated webhook from %s (%s) to %s (%s).\n", state.CurrentVersion, state.CurrentType, state.InstalledVersion, state.InstalledType)
 	fmt.Fprintln(stdout, "Restart the running webhook service to activate the new version.")
 	return 0
 }
@@ -283,7 +346,7 @@ func runUpdateRollback(args []string, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
-	fmt.Fprintf(stdout, "Restored webhook %s over %s.\n", state.CurrentVersion, state.InstalledVersion)
+	fmt.Fprintf(stdout, "Restored webhook %s (%s) over %s (%s).\n", state.CurrentVersion, state.CurrentType, state.InstalledVersion, state.InstalledType)
 	fmt.Fprintln(stdout, "Restart the running webhook service to activate the restored version.")
 	return 0
 }
@@ -299,5 +362,6 @@ func writeUpdateUsage(output io.Writer) {
 	fmt.Fprintln(output, "  webhook update apply --self --target 程序路径 [--state-dir 目录] [--yes]")
 	fmt.Fprintln(output, "  webhook update rollback [--target 程序路径] [--state-dir 目录]")
 	fmt.Fprintln(output, "    使用已有更新状态恢复上一版本。")
+	fmt.Fprintln(output, "  类型切换：update apply --type hub --force-type-change --migration-config 配置 --working-directory 工作目录；--yes 仅跳过交互。")
 	fmt.Fprintln(output, "\n在具体子命令后添加 --help 查看参数说明，例如 webhook update apply --help。")
 }

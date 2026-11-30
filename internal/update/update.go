@@ -27,6 +27,7 @@ const (
 	DefaultRepository = buildinfo.Repository
 	manifestName      = "update-manifest.json"
 	signatureName     = "update-manifest.json.sig"
+	typedManifestName = "update-manifest-v2.json"
 	maxManifestSize   = 2 << 20
 	maxArchiveSize    = 512 << 20
 	maxBinarySize     = 256 << 20
@@ -35,11 +36,12 @@ const (
 var ErrSignatureUnavailable = errors.New("update signature verification is not configured")
 
 type Asset struct {
-	OS     string `json:"os"`
-	Arch   string `json:"arch"`
-	Name   string `json:"name"`
-	Size   int64  `json:"size"`
-	SHA256 string `json:"sha256"`
+	BinaryType string `json:"binaryType,omitempty"`
+	OS         string `json:"os"`
+	Arch       string `json:"arch"`
+	Name       string `json:"name"`
+	Size       int64  `json:"size"`
+	SHA256     string `json:"sha256"`
 }
 
 type Manifest struct {
@@ -52,6 +54,8 @@ type Manifest struct {
 }
 
 type Result struct {
+	CurrentType    string    `json:"currentType,omitempty"`
+	LatestType     string    `json:"latestType,omitempty"`
 	CurrentVersion string    `json:"currentVersion"`
 	LatestVersion  string    `json:"latestVersion,omitempty"`
 	Available      bool      `json:"available"`
@@ -63,6 +67,8 @@ type Result struct {
 }
 
 type State struct {
+	CurrentType      string    `json:"currentType,omitempty"`
+	InstalledType    string    `json:"installedType,omitempty"`
 	CurrentVersion   string    `json:"currentVersion"`
 	InstalledVersion string    `json:"installedVersion"`
 	Target           string    `json:"target"`
@@ -73,6 +79,8 @@ type State struct {
 }
 
 type Client struct {
+	BinaryType string
+	TargetType string
 	Repository string
 	Version    string
 	PublicKey  string
@@ -81,6 +89,7 @@ type Client struct {
 }
 
 type ApplyOptions struct {
+	TypeChangeOptions
 	Version       string
 	Target        string
 	StateDir      string
@@ -98,15 +107,20 @@ func (c *Client) Check(ctx context.Context, requestedVersion string) (Result, er
 		return Result{}, err
 	}
 
-	manifestURL := c.releaseAssetURL(requestedVersion, manifestName)
-	manifestBytes, err := c.download(ctx, manifestURL, maxManifestSize)
+	manifestFile := typedManifestName
+	manifestBytes, err := c.download(ctx, c.releaseAssetURL(requestedVersion, manifestFile), maxManifestSize)
+	var status *downloadStatusError
+	if errors.As(err, &status) && status.code == http.StatusNotFound {
+		manifestFile = manifestName
+		manifestBytes, err = c.download(ctx, c.releaseAssetURL(requestedVersion, manifestFile), maxManifestSize)
+	}
 	if err != nil {
 		return Result{}, fmt.Errorf("download update manifest: %w", err)
 	}
 
 	verified := false
 	if strings.TrimSpace(c.PublicKey) != "" {
-		signatureBytes, err := c.download(ctx, c.releaseAssetURL(requestedVersion, signatureName), maxManifestSize)
+		signatureBytes, err := c.download(ctx, c.releaseAssetURL(requestedVersion, manifestFile+".sig"), maxManifestSize)
 		if err != nil {
 			return Result{}, fmt.Errorf("download update manifest signature: %w", err)
 		}
@@ -123,14 +137,28 @@ func (c *Client) Check(ctx context.Context, requestedVersion string) (Result, er
 	if err := validateManifest(manifest); err != nil {
 		return Result{}, err
 	}
+	if manifestFile == typedManifestName && manifest.SchemaVersion != 2 {
+		return Result{}, errors.New("typed manifest must use schema version 2")
+	}
+	if manifestFile == manifestName && manifest.SchemaVersion != 1 {
+		return Result{}, errors.New("legacy manifest must use schema version 1")
+	}
 	if requestedVersion != "" && requestedVersion != "latest" && CompareVersions(manifest.Version, requestedVersion) != 0 {
 		return Result{}, fmt.Errorf("update manifest version %s does not match requested version %s", manifest.Version, requestedVersion)
 	}
 
-	return Result{
+	currentType := normalizedType(c.BinaryType)
+	wantedType := c.TargetType
+	if wantedType == "" {
+		wantedType = currentType
+	}
+	if _, err := findAsset(manifest, runtime.GOOS, runtime.GOARCH, wantedType); err != nil {
+		return Result{}, err
+	}
+	return Result{CurrentType: currentType, LatestType: wantedType,
 		CurrentVersion: c.Version,
 		LatestVersion:  manifest.Version,
-		Available:      CompareVersions(manifest.Version, c.Version) > 0,
+		Available:      CompareVersions(manifest.Version, c.Version) > 0 || wantedType != currentType,
 		Verified:       verified,
 		PublishedAt:    manifest.PublishedAt,
 		ReleaseURL:     manifest.ReleaseURL,
@@ -144,49 +172,59 @@ func (c *Client) Apply(ctx context.Context, options ApplyOptions) (State, error)
 		return State{}, ErrSignatureUnavailable
 	}
 
-	result, err := c.Check(ctx, options.Version)
+	target, err := resolveTarget(options.Target)
+	if err != nil {
+		return State{}, err
+	}
+	unlock, err := acquireUpdateLock(target + ".update.lock")
+	if err != nil {
+		return State{}, err
+	}
+	defer unlock()
+	currentVersion, currentType := c.Version, normalizedType(c.BinaryType)
+	if !options.SkipProbe {
+		installed, err := inspectExecutable(ctx, target)
+		if err != nil {
+			return State{}, fmt.Errorf("inspect update target: %w", err)
+		}
+		currentVersion, currentType = installed.Version, installed.BinaryType
+	}
+	wantedType, err := selectedType(currentType, options.TypeChangeOptions)
+	if err != nil {
+		return State{}, err
+	}
+	checking := *c
+	checking.Version, checking.BinaryType, checking.TargetType = currentVersion, currentType, wantedType
+	result, err := checking.Check(ctx, options.Version)
 	if err != nil {
 		return State{}, err
 	}
 	if !result.Verified && !options.AllowUnsigned {
 		return State{}, ErrSignatureUnavailable
 	}
-	if options.Version == "" && !result.Available {
-		return State{}, fmt.Errorf("version %s is not newer than %s", result.LatestVersion, c.Version)
+	if options.Version == "" && !result.Available && wantedType == currentType {
+		return State{}, fmt.Errorf("version %s is not newer than %s", result.LatestVersion, currentVersion)
 	}
-
-	goos := options.GOOS
+	goos, goarch := options.GOOS, options.GOARCH
 	if goos == "" {
 		goos = runtime.GOOS
 	}
-	goarch := options.GOARCH
 	if goarch == "" {
 		goarch = runtime.GOARCH
 	}
-	asset, err := findAsset(result.Manifest, goos, goarch)
+	asset, err := findAsset(result.Manifest, goos, goarch, wantedType)
 	if err != nil {
 		return State{}, err
-	}
-
-	target, err := resolveTarget(options.Target)
-	if err != nil {
-		return State{}, err
-	}
-	currentVersion := c.Version
-	if !options.SkipProbe {
-		installed, err := inspectExecutable(ctx, target)
-		if err != nil {
-			return State{}, fmt.Errorf("inspect update target: %w", err)
-		}
-		if installed.BinaryType != buildinfo.TypeFull {
-			return State{}, errors.New("current release manifest only supports full builds")
-		}
-		currentVersion = installed.Version
 	}
 	stateDir, err := prepareStateDir(options.StateDir)
 	if err != nil {
 		return State{}, err
 	}
+	unlockState, err := acquireStateLock(stateDir)
+	if err != nil {
+		return State{}, err
+	}
+	defer unlockState()
 
 	archive, err := os.CreateTemp(stateDir, ".webhook-update-*.tar.gz")
 	if err != nil {
@@ -220,12 +258,15 @@ func (c *Client) Apply(ctx context.Context, options ApplyOptions) (State, error)
 		return State{}, fmt.Errorf("set update binary permissions: %w", err)
 	}
 	if !options.SkipProbe {
-		if err := probeBinary(ctx, newBinary, result.Manifest.Version); err != nil {
+		if err := probeTypedBinary(ctx, newBinary, result.Manifest.Version, wantedType); err != nil {
 			return State{}, err
 		}
 	}
 
-	return installBinary(newBinary, target, stateDir, currentVersion, result.Manifest.Version, strings.ToLower(asset.SHA256))
+	if err := checkTypeMigration(newBinary, currentType, wantedType, options.TypeChangeOptions); err != nil {
+		return State{}, err
+	}
+	return installBinary(newBinary, target, stateDir, currentVersion, result.Manifest.Version, strings.ToLower(asset.SHA256), currentType, wantedType)
 }
 
 func prepareStateDir(directory string) (string, error) {
@@ -248,9 +289,9 @@ func prepareStateDir(directory string) (string, error) {
 	return stateDir, nil
 }
 
-func installBinary(binary, target, stateDir, currentVersion, installedVersion, checksum string) (State, error) {
+func installBinary(binary, target, stateDir, currentVersion, installedVersion, checksum, currentType, installedType string) (State, error) {
 	backup := target + ".previous"
-	state := State{
+	state := State{CurrentType: currentType, InstalledType: installedType,
 		CurrentVersion:   currentVersion,
 		InstalledVersion: installedVersion,
 		Target:           target,
@@ -282,12 +323,22 @@ func Rollback(target, stateDir string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
+	unlock, err := acquireUpdateLock(resolvedTarget + ".update.lock")
+	if err != nil {
+		return State{}, err
+	}
+	defer unlock()
 	if strings.TrimSpace(stateDir) == "" {
 		stateDir, err = os.Getwd()
 		if err != nil {
 			return State{}, fmt.Errorf("locate update state directory: %w", err)
 		}
 	}
+	unlockState, err := acquireStateLock(stateDir)
+	if err != nil {
+		return State{}, err
+	}
+	defer unlockState()
 	state, err := readState(stateDir)
 	if err != nil {
 		return State{}, err
@@ -299,7 +350,11 @@ func Rollback(target, stateDir string) (State, error) {
 		return State{}, fmt.Errorf("access rollback binary: %w", err)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(resolvedTarget), ".webhook-rollback-*")
+	pattern := ".webhook-rollback-*"
+	if runtime.GOOS == "windows" {
+		pattern += ".exe"
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(resolvedTarget), pattern)
 	if err != nil {
 		return State{}, fmt.Errorf("create rollback file: %w", err)
 	}
@@ -311,6 +366,14 @@ func Rollback(target, stateDir string) (State, error) {
 	defer os.Remove(tmpPath)
 	if err := copyFile(state.Backup, tmpPath); err != nil {
 		return State{}, fmt.Errorf("prepare rollback binary: %w", err)
+	}
+	state.CurrentType, state.InstalledType = normalizedType(state.CurrentType), normalizedType(state.InstalledType)
+	identity, err := inspectExecutable(context.Background(), tmpPath)
+	if err != nil {
+		return State{}, fmt.Errorf("inspect rollback backup: %w", err)
+	}
+	if identity.BinaryType != state.CurrentType || strings.TrimPrefix(identity.Version, "v") != strings.TrimPrefix(state.CurrentVersion, "v") {
+		return State{}, errors.New("rollback backup identity does not match update state")
 	}
 	if err := replaceExecutable(tmpPath, resolvedTarget); err != nil {
 		return State{}, fmt.Errorf("restore previous binary: %w", err)
@@ -368,7 +431,7 @@ func (c *Client) download(ctx context.Context, url string, limit int64) ([]byte,
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected HTTP status %s", response.Status)
+		return nil, &downloadStatusError{code: response.StatusCode, status: response.Status}
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
@@ -423,7 +486,7 @@ func verifyManifestSignature(manifest, encodedSignature []byte, encodedPublicKey
 }
 
 func validateManifest(manifest Manifest) error {
-	if manifest.SchemaVersion != 1 {
+	if manifest.SchemaVersion != 1 && manifest.SchemaVersion != 2 {
 		return fmt.Errorf("unsupported update manifest schema %d", manifest.SchemaVersion)
 	}
 	if _, ok := parseVersion(manifest.Version); !ok {
@@ -432,7 +495,23 @@ func validateManifest(manifest Manifest) error {
 	if len(manifest.Assets) == 0 {
 		return errors.New("update manifest contains no assets")
 	}
+	seen := map[string]bool{}
 	for _, asset := range manifest.Assets {
+		kind := asset.BinaryType
+		if manifest.SchemaVersion == 1 {
+			kind = normalizedType(kind)
+			if kind != "full" {
+				return errors.New("legacy manifest must only contain full builds")
+			}
+		}
+		if !ValidBinaryType(kind) {
+			return errors.New("manifest asset has missing or invalid build type")
+		}
+		key := asset.OS + "/" + asset.Arch + "/" + kind
+		if seen[key] {
+			return errors.New("duplicate platform/type in manifest")
+		}
+		seen[key] = true
 		if asset.OS == "" || asset.Arch == "" || filepath.Base(asset.Name) != asset.Name || asset.Size <= 0 {
 			return fmt.Errorf("invalid update asset %q", asset.Name)
 		}
@@ -470,13 +549,13 @@ func validateRequestedVersion(version string) error {
 	return nil
 }
 
-func findAsset(manifest Manifest, goos, goarch string) (Asset, error) {
+func findAsset(manifest Manifest, goos, goarch, kind string) (Asset, error) {
 	for _, asset := range manifest.Assets {
-		if asset.OS == goos && asset.Arch == goarch {
+		if asset.OS == goos && asset.Arch == goarch && normalizedType(asset.BinaryType) == kind {
 			return asset, nil
 		}
 	}
-	return Asset{}, fmt.Errorf("release %s has no asset for %s/%s", manifest.Version, goos, goarch)
+	return Asset{}, fmt.Errorf("release %s has no asset for %s/%s/%s", manifest.Version, goos, goarch, kind)
 }
 
 func verifyFile(path string, asset Asset) error {
@@ -516,7 +595,11 @@ func extractBinary(archivePath, destinationDir string, asset Asset, goos, goarch
 	if goos == "windows" {
 		binaryName += ".exe"
 	}
-	wanted := filepath.ToSlash("webhook-" + goos + "-" + goarch + "/" + binaryName)
+	root := "webhook-"
+	if kind := normalizedType(asset.BinaryType); kind != "full" {
+		root += kind + "-"
+	}
+	wanted := filepath.ToSlash(root + goos + "-" + goarch + "/" + binaryName)
 	tarReader := tar.NewReader(gzipReader)
 	for {
 		header, err := tarReader.Next()
@@ -574,12 +657,15 @@ func resolveTarget(target string) (string, error) {
 }
 
 func probeBinary(ctx context.Context, path, expectedVersion string) error {
+	return probeTypedBinary(ctx, path, expectedVersion, buildinfo.TypeFull)
+}
+func probeTypedBinary(ctx context.Context, path, expectedVersion, kind string) error {
 	identity, err := inspectExecutable(ctx, path)
 	if err != nil {
 		return err
 	}
-	if identity.BinaryType != buildinfo.TypeFull {
-		return errors.New("downloaded executable is not a full build")
+	if identity.BinaryType != kind {
+		return errors.New("downloaded executable does not match requested build type")
 	}
 	if strings.TrimPrefix(identity.Version, "v") != strings.TrimPrefix(expectedVersion, "v") {
 		return errors.New("downloaded executable reported an unexpected version")
