@@ -30,6 +30,7 @@
 | `-header` | 空 | 响应头，格式 `Name=Value`，可重复 |
 | `-command-timeout` | 空（不限） | 默认命令超时，Go duration；0 禁用 |
 | `-max-concurrency` | 0 | 每个 Hook 默认并发上限，0 不限 |
+| `-command-output-limit` | 1048576 | 每次命令最多保留的 stdout/stderr 合并字节数（1 MiB）；0 不限，不能负数；超出后继续执行并丢弃多余输出，附加截断提示 |
 | `-max-body-size` | 10485760 | Hook 请求体上限字节（10 MiB）；0 不限；不能负数 |
 | `-max-multipart-mem` | 1048576 | multipart 内存阈值（1 MiB），超过可落盘 |
 | `-real-ip-header` | 空 | 真实 IP 头，例如 X-Real-IP / X-Forwarded-For |

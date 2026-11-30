@@ -188,7 +188,7 @@ make build-dev VERSION=0.2.0 BUILD_ID=t20261123153001
 | 表现 | 检查方式 |
 | --- | --- |
 | 启动找不到 hooks | 分清总配置对象与 Hook 数组；检查工作目录和绝对路径；临时启用 verbose |
-| `/status` 是 degraded | 在认证后的 `/admin/api/status` 检查 Hook 数量和加载错误数，或查看服务日志。加载失败时会保留旧配置。纯 Hub 无 Hook 时也可能如此。 |
+| `/status` 是 degraded | 在认证后的 `/admin/api/status` 检查 Hook 数量和加载错误数，或查看服务日志。加载失败时会保留旧配置。已启用 Hub 的进程不因无本地 Hook 而降级，但 Hook 加载错误仍会降级；此状态不代表 Agent 在线或业务健康。 |
 | HTTP 200 但没执行 | 规则不匹配默认 200，显式改成 403；查看规则日志 |
 | HTTP 500 | 同步命令退出、超时、签名/规则错误；用本机受控请求复现，谨慎启用输出回传 |
 | HTTP 503 | 当前 Hook 并发已满，或 Hub 没有可用路由节点；查看对应层日志 |

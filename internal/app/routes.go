@@ -27,24 +27,24 @@ func newHTTPHandler(hub *network.Hub) http.Handler {
 		r.Use(middleware.Dumper(log.Writer()))
 	}
 
-	registerServiceRoutes(r)
+	registerServiceRoutes(r, hub != nil)
 	registerManagementRoutes(r, hub)
 	registerBusinessRoutes(r, hub)
 	return networkTransportHandler(r, hub)
 }
 
-func registerServiceRoutes(r *mux.Router) {
+func registerServiceRoutes(r *mux.Router, hasHub bool) {
 	r.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
 		for _, responseHeader := range responseHeaders {
 			w.Header().Set(responseHeader.Name, responseHeader.Value)
 		}
 		fmt.Fprint(w, "OK")
 	})
-	registerStatusRoute(r)
+	registerStatusRoute(r, hasHub)
 }
 
 func registerManagementRoutes(r *mux.Router, hub *network.Hub) {
-	registerAdminRoutes(r)
+	registerAdminRoutes(r, hub != nil)
 	registerNetworkAdminRoutes(r, hub)
 }
 

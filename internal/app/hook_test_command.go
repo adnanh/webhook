@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -220,6 +221,14 @@ func runHookTestCommand(action string, args []string, stdout, stderr io.Writer) 
 			return 1
 		}
 		return code
+	}
+	outputLimit := *commandOutputLimit
+	if value, ok := settings["command-output-limit"]; ok {
+		parsed, e := strconv.Atoi(fmt.Sprint(value))
+		if e != nil || parsed < 0 {
+			return fail(1, "command-output-limit 必须为非负整数")
+		}
+		outputLimit = parsed
 	}
 	resolve := func(p string) string {
 		if filepath.IsAbs(p) {
@@ -497,7 +506,7 @@ func runHookTestCommand(action string, args []string, stdout, stderr io.Writer) 
 	defer cancel()
 	req.RawRequest = req.RawRequest.WithContext(ctx)
 	result.Executed = true
-	result.Output, err = executeHookWithLogger(selected, req, true, func() {}, func(string, ...interface{}) {})
+	result.Output, err = executeHookWithOutputLimit(selected, req, true, func() {}, func(string, ...interface{}) {}, outputLimit)
 	result.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	exit := 0
 	if err != nil {

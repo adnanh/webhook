@@ -71,25 +71,29 @@ func initStatus() error {
 	return nil
 }
 
-func registerStatusRoute(router *mux.Router) {
-	router.HandleFunc(makeBaseURL(statusURLPrefix), statusHandler).Methods(http.MethodGet, http.MethodHead)
+func registerStatusRoute(router *mux.Router, hasHub bool) {
+	router.HandleFunc(makeBaseURL(statusURLPrefix), statusHandler(hasHub)).Methods(http.MethodGet, http.MethodHead)
 }
 
-func statusHandler(w http.ResponseWriter, r *http.Request) {
-	loadedHooksMu.RLock()
-	count := 0
-	for _, path := range hooksFiles {
-		count += len(loadedHooksFromFiles[path])
+func statusHandler(hasHub bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		loadedHooksMu.RLock()
+		count := 0
+		for _, path := range hooksFiles {
+			count += len(loadedHooksFromFiles[path])
+		}
+		status := serviceHealth(count, len(hookLoadFailures), hasHub)
+		loadedHooksMu.RUnlock()
+		writeServiceStatus(w, r, struct {
+			Status string `json:"status"`
+		}{status})
 	}
-	status := serviceHealth(count, len(hookLoadFailures))
-	loadedHooksMu.RUnlock()
-	writeServiceStatus(w, r, struct {
-		Status string `json:"status"`
-	}{status})
 }
 
-func adminStatusHandler(w http.ResponseWriter, r *http.Request) {
-	writeServiceStatus(w, r, serviceStatusSnapshot(time.Now().UTC()))
+func adminStatusHandler(hasHub bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeServiceStatus(w, r, serviceStatusSnapshot(time.Now().UTC(), hasHub))
+	}
 }
 
 func writeServiceStatus(w http.ResponseWriter, r *http.Request, response interface{}) {
@@ -107,14 +111,14 @@ func writeServiceStatus(w http.ResponseWriter, r *http.Request, response interfa
 	}
 }
 
-func serviceHealth(hooks, failures int) string {
-	if hooks == 0 || failures != 0 {
+func serviceHealth(hooks, failures int, hasHub bool) string {
+	if failures != 0 || (hooks == 0 && !hasHub) {
 		return "degraded"
 	}
 	return "ok"
 }
 
-func serviceStatusSnapshot(now time.Time) serviceStatusResponse {
+func serviceStatusSnapshot(now time.Time, hasHub bool) serviceStatusResponse {
 	loadedHooksMu.RLock()
 	files := append([]string(nil), hooksFiles...)
 	loaded := cloneLoadedHooksMapLocked()
@@ -155,7 +159,7 @@ func serviceStatusSnapshot(now time.Time) serviceStatusResponse {
 	}
 
 	result := serviceStatusResponse{
-		Status:        serviceHealth(hookCount, failureCount),
+		Status:        serviceHealth(hookCount, failureCount, hasHub),
 		Version:       version,
 		StartedAt:     serviceStartedAt.Format(time.RFC3339Nano),
 		UptimeSeconds: int64(now.Sub(serviceStartedAt).Seconds()),

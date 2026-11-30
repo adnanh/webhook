@@ -725,6 +725,10 @@ func executeHook(h *hook.Hook, r *hook.Request, waitForCommand bool, release fun
 }
 
 func executeHookWithLogger(h *hook.Hook, r *hook.Request, waitForCommand bool, release func(), printf func(string, ...interface{})) (string, error) {
+	return executeHookWithOutputLimit(h, r, waitForCommand, release, printf, *commandOutputLimit)
+}
+
+func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bool, release func(), printf func(string, ...interface{}), outputLimit int) (string, error) {
 	defer release()
 	if r.RawRequest != nil && r.RawRequest.MultipartForm != nil {
 		defer func() {
@@ -776,6 +780,9 @@ func executeHookWithLogger(h *hook.Hook, r *hook.Request, waitForCommand bool, r
 	for _, err := range errors {
 		printf("[%s] error extracting command arguments: %s\n", r.ID, err)
 	}
+	if len(errors) != 0 {
+		return "", fmt.Errorf("command argument mapping failed")
+	}
 
 	var envs []string
 	envs, errors = h.ExtractCommandArgumentsForEnv(r)
@@ -783,30 +790,46 @@ func executeHookWithLogger(h *hook.Hook, r *hook.Request, waitForCommand bool, r
 	for _, err := range errors {
 		printf("[%s] error extracting command arguments for environment: %s\n", r.ID, err)
 	}
+	if len(errors) != 0 {
+		return "", fmt.Errorf("command environment mapping failed")
+	}
 
 	files, errors := h.ExtractCommandArgumentsForFile(r)
 
 	for _, err := range errors {
 		printf("[%s] error extracting command arguments for file: %s\n", r.ID, err)
 	}
+	if len(errors) != 0 {
+		return "", fmt.Errorf("command file mapping failed")
+	}
+	defer func() {
+		for _, file := range files {
+			if file.File != nil {
+				_ = file.File.Close()
+				if err := os.Remove(file.File.Name()); err != nil && !os.IsNotExist(err) {
+					printf("[%s] error removing file %s [%s]", r.ID, file.File.Name(), err)
+				}
+			}
+		}
+	}()
 
 	for i := range files {
 		tmpfile, err := ioutil.TempFile(h.CommandWorkingDirectory, files[i].EnvName)
 		if err != nil {
 			printf("[%s] error creating temp file [%s]", r.ID, err)
-			continue
+			return "", fmt.Errorf("create command input file: %w", err)
 		}
+		files[i].File = tmpfile
 		printf("[%s] writing env %s file %s", r.ID, files[i].EnvName, tmpfile.Name())
 		if _, err := tmpfile.Write(files[i].Data); err != nil {
 			printf("[%s] error writing file %s [%s]", r.ID, tmpfile.Name(), err)
-			continue
+			return "", fmt.Errorf("write command input file: %w", err)
 		}
 		if err := tmpfile.Close(); err != nil {
 			printf("[%s] error closing file %s [%s]", r.ID, tmpfile.Name(), err)
-			continue
+			return "", fmt.Errorf("close command input file: %w", err)
 		}
 
-		files[i].File = tmpfile
 		envs = append(envs, files[i].EnvName+"="+tmpfile.Name())
 	}
 
@@ -816,7 +839,7 @@ func executeHookWithLogger(h *hook.Hook, r *hook.Request, waitForCommand bool, r
 			f, err := v[0].Open()
 			if err != nil {
 				printf("[%s] error open form %s file [%s]", r.ID, k, err)
-				continue
+				return "", fmt.Errorf("open uploaded command input: %w", err)
 			}
 			if f1, ok := f.(*os.File); ok {
 				printf("[%s] temporary file %s", r.ID, f1.Name())
@@ -832,7 +855,7 @@ func executeHookWithLogger(h *hook.Hook, r *hook.Request, waitForCommand bool, r
 			if err != nil {
 				_ = f.Close()
 				printf("[%s] error creating temp file [%s]", r.ID, err)
-				continue
+				return "", fmt.Errorf("create uploaded command input: %w", err)
 			}
 			printf("[%s] writing env %s file %s", r.ID, env_name, tmpfile.Name())
 			if _, err = io.Copy(tmpfile, f); err != nil {
@@ -840,12 +863,12 @@ func executeHookWithLogger(h *hook.Hook, r *hook.Request, waitForCommand bool, r
 				_ = f.Close()
 				_ = tmpfile.Close()
 				_ = os.Remove(tmpfile.Name())
-				continue
+				return "", fmt.Errorf("copy uploaded command input: %w", err)
 			}
 			if err := tmpfile.Close(); err != nil {
 				printf("[%s] error closing file %s [%s]", r.ID, tmpfile.Name(), err)
 				_ = os.Remove(tmpfile.Name())
-				continue
+				return "", fmt.Errorf("close uploaded command input: %w", err)
 			}
 			_ = f.Close()
 			files = append(files, hook.FileParameter{File: tmpfile, EnvName: env_name})
@@ -860,7 +883,14 @@ func executeHookWithLogger(h *hook.Hook, r *hook.Request, waitForCommand bool, r
 
 	printf("[%s] executing %s (%s) with arguments %q and environment %s using %s as cwd\n", r.ID, h.ExecuteCommand, cmd.Path, cmd.Args, envs, cmd.Dir)
 
-	out, err := cmd.CombinedOutput()
+	output := &commandOutput{limit: outputLimit}
+	cmd.Stdout, cmd.Stderr = output, output
+	err = cmd.Run()
+	out := output.String()
+	if output.truncated {
+		out += "\n[webhook: command output truncated]\n"
+		printf("[%s] command output exceeded %d bytes; capture truncated", r.ID, outputLimit)
+	}
 
 	printf("[%s] command output: %s\n", r.ID, out)
 
@@ -868,19 +898,9 @@ func executeHookWithLogger(h *hook.Hook, r *hook.Request, waitForCommand bool, r
 		printf("[%s] error occurred: %+v\n", r.ID, err)
 	}
 
-	for i := range files {
-		if files[i].File != nil {
-			printf("[%s] removing file %s\n", r.ID, files[i].File.Name())
-			err := os.Remove(files[i].File.Name())
-			if err != nil && !os.IsNotExist(err) {
-				printf("[%s] error removing file %s [%s]", r.ID, files[i].File.Name(), err)
-			}
-		}
-	}
-
 	printf("[%s] finished handling %s\n", r.ID, h.ID)
 
-	return string(out), err
+	return out, err
 }
 
 func writeHttpResponseCode(w http.ResponseWriter, rid, hookId string, responseCode int) {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -16,6 +17,7 @@ import (
 var (
 	commandTimeout     = flag.String("command-timeout", "", "Hook 命令的默认执行超时（例如 30s）；0 表示不限制")
 	maxConcurrency     = flag.Int("max-concurrency", 0, "每个 Hook 的默认最大并发执行数；0 表示不限制")
+	commandOutputLimit = flag.Int("command-output-limit", 1<<20, "每次命令最多保留的 stdout/stderr 合并字节数；0 表示不限制")
 	defaultExecTimeout time.Duration
 
 	errHookConcurrencyLimit = errors.New("hook concurrency limit reached")
@@ -52,9 +54,33 @@ func initExecutionSettings() error {
 	if *maxConcurrency < 0 {
 		return errors.New("max-concurrency must be zero or greater")
 	}
+	if *commandOutputLimit < 0 {
+		return errors.New("command-output-limit must be zero or greater")
+	}
 
 	return nil
 }
+
+// commandOutput keeps draining both streams after the capture limit is reached,
+// so a verbose child cannot block on a full pipe or grow the capture indefinitely.
+// os/exec serializes writes when Stdout and Stderr share this writer.
+type commandOutput struct {
+	buffer    bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *commandOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	if b.limit > 0 && len(p) > b.limit-b.buffer.Len() {
+		p = p[:b.limit-b.buffer.Len()]
+		b.truncated = true
+	}
+	_, err := b.buffer.Write(p)
+	return n, err
+}
+
+func (b *commandOutput) String() string { return b.buffer.String() }
 
 func handleHook(h *hook.Hook, r *hook.Request) (string, error) {
 	release, err := acquireHookExecutionSlot(h)

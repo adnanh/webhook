@@ -57,7 +57,7 @@ release: ## 为 OS 和 ARCHS 中支持的 Unix 组合打包到 build/
 	    target="webhook-$$os-$$arch"; binary=webhook; \
 	    if [ "$$os" = windows ]; then binary=webhook.exe; fi; \
 	    echo "Building $$target"; mkdir -p "build/$$target"; \
-	    CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o "build/$$target/$$binary" $(COMMAND); \
+	    CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags="$(VERSION_FLAGS) $(LDFLAGS)" -o "build/$$target/$$binary" $(COMMAND); \
 	    cp LICENSE README.md README_CN.md "build/$$target/"; \
 	    tar czf "build/$$target.tar.gz" -C build "$$target"; \
 	  done; \

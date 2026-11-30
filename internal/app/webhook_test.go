@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io/ioutil"
@@ -23,6 +24,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/ghodss/yaml"
 	"github.com/xtulnx/webhook/internal/hook"
 )
 
@@ -96,6 +98,18 @@ func TestNetworkHubStartsWithoutHooks(t *testing.T) {
 	authority := net.JoinHostPort(host, port)
 	base := "http://" + authority
 	waitForServerReady(t, authority, http.DefaultClient)
+	statusRes, err := http.Get(base + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var health struct {
+		Status string `json:"status"`
+	}
+	err = json.NewDecoder(statusRes.Body).Decode(&health)
+	statusRes.Body.Close()
+	if err != nil || health.Status != "ok" {
+		t.Fatalf("pure Hub health = %q, err=%v", health.Status, err)
+	}
 	res, err := http.Get(base + "/__webhook_network/v1/control")
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +117,53 @@ func TestNetworkHubStartsWithoutHooks(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("network control returned %d, want 401", res.StatusCode)
+	}
+}
+
+func TestWebhookExecutionPreparationAndOutputLimit(t *testing.T) {
+	hookecho, cleanupEcho := buildHookecho(t)
+	defer cleanupEcho()
+	webhook, cleanupWebhook := buildWebhook(t)
+	defer cleanupWebhook()
+	hooks := hook.Hooks{
+		{ID: "output", ExecuteCommand: hookecho, CaptureCommandOutput: true,
+			PassArgumentsToCommand: []hook.Argument{{Source: hook.SourceString, Name: strings.Repeat("x", 4096)}}},
+		{ID: "missing", ExecuteCommand: hookecho, CaptureCommandOutput: true,
+			PassArgumentsToCommand: []hook.Argument{{Source: hook.SourceQuery, Name: "required"}}},
+	}
+	for _, format := range []string{"json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			data, err := json.Marshal(hooks)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if format == "yaml" {
+				data, err = yaml.JSONToYAML(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(t.TempDir(), "hooks."+format)
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd, _, base := startWebhookServer(t, webhook, path, "-command-output-limit=128")
+			defer killAndWait(cmd)
+			status, body := doJSONHookRequest(t, base, "output")
+			const notice = "\n[webhook: command output truncated]\n"
+			if status != http.StatusOK || len(body) != 128+len(notice) || !strings.HasSuffix(body, notice) {
+				t.Fatalf("limited output: status=%d bytes=%d body=%q", status, len(body), body)
+			}
+			status, _ = doJSONHookRequest(t, base, "missing")
+			if status != http.StatusInternalServerError {
+				t.Fatalf("missing input status=%d", status)
+			}
+			// A preparation failure must not prevent the next valid request.
+			status, _ = doJSONHookRequest(t, base, "missing?required=provided")
+			if status != http.StatusOK {
+				t.Fatalf("valid input status=%d", status)
+			}
+		})
 	}
 }
 
@@ -1827,9 +1888,8 @@ env: HOOK_head_commit.timestamp=2013-03-12T08:14:29-07:00
 			"ref":"refs/heads/master"
 		}`,
 		false,
-		http.StatusOK,
-		`arg: 1481a2de7b2a7d02428ad93446ab166be7793fbb lolwut@noway.biz
-`,
+		http.StatusInternalServerError,
+		`Error occurred while executing the hook's command. Please check your logs for more details.`,
 		``,
 	},
 

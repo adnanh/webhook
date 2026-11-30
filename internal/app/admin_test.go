@@ -362,7 +362,7 @@ func TestAdminUpdateHookWithSlashIDViaRouter(t *testing.T) {
 	setLoadedHooksForTest(hooksPath, initialHooks)
 
 	router := mux.NewRouter()
-	registerAdminRoutes(router)
+	registerAdminRoutes(router, false)
 
 	cookie := loginCookieForTest(t)
 	req := httptest.NewRequest(http.MethodPut, "/admin/api/hooks", adminRequestBodyForTest(t, adminHookMutationRequest{

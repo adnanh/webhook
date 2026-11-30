@@ -803,6 +803,8 @@ func (h *Hook) ExtractCommandArgumentsForFile(r *Request) ([]FileParameter, []er
 			dec, err := base64.StdEncoding.DecodeString(arg)
 			if err != nil {
 				log.Printf("error decoding string [%s]", err)
+				errors = append(errors, &ArgumentError{h.PassFileToCommand[i]})
+				continue
 			}
 			fileContent = []byte(dec)
 		} else {

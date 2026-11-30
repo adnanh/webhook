@@ -20,6 +20,9 @@ func TestLocalHookHelper(t *testing.T) {
 	if os.Getenv("WEBHOOK_TEST_SLEEP") == "yes" {
 		time.Sleep(5 * time.Second)
 	}
+	if os.Getenv("WEBHOOK_TEST_OUTPUT") == "yes" {
+		fmt.Print("abcdefghijklmnop")
+	}
 	if path := os.Getenv("HOOK_FILE_ARTIFACT"); path != "" {
 		raw, e := os.ReadFile(path)
 		if e != nil {
@@ -29,6 +32,60 @@ func TestLocalHookHelper(t *testing.T) {
 		_ = os.Remove(path)
 	}
 	os.Exit(0)
+}
+
+func TestLocalHookConfiguredOutputLimit(t *testing.T) {
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hook.Hook{ID: "output", ExecuteCommand: exe,
+		PassArgumentsToCommand: []hook.Argument{{Source: hook.SourceString, Name: "-test.run=^TestLocalHookHelper$"}},
+		PassEnvironmentToCommand: []hook.Argument{
+			{Source: hook.SourceString, Name: "yes", EnvName: "WEBHOOK_TEST_CHILD"},
+			{Source: hook.SourceString, Name: "yes", EnvName: "WEBHOOK_TEST_OUTPUT"},
+		}}
+	data, err := json.Marshal([]hook.Hook{h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := filepath.Join(dir, "hooks.json")
+	if err := os.WriteFile(hooks, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	saved := *commandOutputLimit
+	for _, value := range []string{"8", "0", "-1", "1.5", "true", "999999999999999999999999"} {
+		t.Run(value, func(t *testing.T) {
+			config := filepath.Join(dir, "webhook.yaml")
+			if err := os.WriteFile(config, []byte(fmt.Sprintf("hooks: [%q]\ncommand-output-limit: %s\n", hooks, value)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out, errs bytes.Buffer
+			code := runHookTestCommand("test", []string{"--config", config, "--id", "output", "--execute"}, &out, &errs)
+			var result testResult
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatalf("%v stdout=%s stderr=%s", err, &out, &errs)
+			}
+			switch value {
+			case "8":
+				if code != 0 || result.Output != "abcdefgh\n[webhook: command output truncated]\n" {
+					t.Fatalf("code=%d result=%+v", code, result)
+				}
+			case "0":
+				if code != 0 || result.Output != "abcdefghijklmnop" {
+					t.Fatalf("code=%d result=%+v", code, result)
+				}
+			default:
+				if code != 1 || result.Executed || !strings.Contains(result.Diagnostic, "command-output-limit") {
+					t.Fatalf("code=%d result=%+v", code, result)
+				}
+			}
+			if *commandOutputLimit != saved {
+				t.Fatal("local test mutated service configuration")
+			}
+		})
+	}
 }
 
 func TestLocalHookContext(t *testing.T) {
