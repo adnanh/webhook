@@ -28,6 +28,7 @@
 | --- | --- | --- |
 | `-http-methods` | 空（全部） | 逗号分隔默认方法，如 POST,PUT；Hook 非空配置可覆盖 |
 | `-header` | 空 | 响应头，格式 `Name=Value`，可重复 |
+| `-shutdown-timeout` | 30s | 退出时等待 HTTP 请求和在途 Hook 的宽限期；0 不等待，负数无效；超时取消后最多另留 2 秒清理 |
 | `-command-timeout` | 空（不限） | 默认命令超时，Go duration；0 禁用 |
 | `-max-concurrency` | 0 | 每个 Hook 默认并发上限，0 不限 |
 | `-max-total-concurrency` | 0 | 服务所有 Hook 的总执行并发上限；0 不限；满额返回 503，不排队 |

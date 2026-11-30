@@ -63,6 +63,9 @@ func initExecutionSettings() error {
 	if *maxTotalConcurrency < 0 {
 		return errors.New("max-total-concurrency must be zero or greater")
 	}
+	if *shutdownTimeout < 0 {
+		return errors.New("shutdown-timeout must be zero or greater")
+	}
 	totalExecutionSlots = nil
 	if *maxTotalConcurrency > 0 {
 		totalExecutionSlots = make(chan struct{}, *maxTotalConcurrency)
@@ -124,6 +127,9 @@ func handleHookAsync(h *hook.Hook, r *hook.Request) error {
 }
 
 func hookExecutionErrorStatus(err error) (int, string) {
+	if errors.Is(err, errServiceStopping) {
+		return http.StatusServiceUnavailable, "Service is stopping."
+	}
 	if errors.Is(err, errTotalConcurrencyLimit) {
 		return http.StatusServiceUnavailable, "Service concurrency limit exceeded. Please try again later."
 	}
@@ -135,6 +141,19 @@ func hookExecutionErrorStatus(err error) (int, string) {
 }
 
 func acquireHookExecutionSlot(h *hook.Hook) (func(), error) {
+	releaseExecution, err := serviceExecutions.begin()
+	if err != nil {
+		return nil, err
+	}
+	releaseSlot, err := acquireHookCapacity(h)
+	if err != nil {
+		releaseExecution()
+		return nil, err
+	}
+	return func() { releaseSlot(); releaseExecution() }, nil
+}
+
+func acquireHookCapacity(h *hook.Hook) (func(), error) {
 	limit, err := h.EffectiveMaxConcurrency(*maxConcurrency)
 	if err != nil {
 		return nil, err
@@ -188,18 +207,16 @@ func hookExecutionContext(h *hook.Hook, r *hook.Request, waitForCommand bool) (c
 		return nil, nil, false, err
 	}
 
-	ctx := context.Background()
-	useContext := timeout > 0
-
+	ctx := serviceExecutions.ctx
 	if waitForCommand && r != nil && r.RawRequest != nil {
 		ctx = r.RawRequest.Context()
-		useContext = true
 	}
-
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(serviceExecutions.ctx, cancel)
+	cleanup := func() { stop(); cancel() }
 	if timeout > 0 {
-		ctx, cancel := context.WithTimeout(ctx, timeout)
-		return ctx, cancel, true, nil
+		timed, stopTimeout := context.WithTimeout(ctx, timeout)
+		return timed, func() { stopTimeout(); cleanup() }, true, nil
 	}
-
-	return ctx, func() {}, useContext, nil
+	return ctx, cleanup, true, nil
 }

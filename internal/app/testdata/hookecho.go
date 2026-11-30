@@ -54,6 +54,11 @@ func main() {
 			}
 			time.Sleep(duration)
 			fmt.Printf("slept: %s\n", duration)
+		case strings.HasPrefix(arg, "write="):
+			if err := os.WriteFile(strings.TrimPrefix(arg, "write="), []byte("completed"), 0600); err != nil {
+				fmt.Fprint(os.Stderr, err)
+				os.Exit(1)
+			}
 
 		case strings.HasPrefix(arg, "exit="):
 			exit_code_str := arg[5:]

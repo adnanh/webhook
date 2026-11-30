@@ -68,7 +68,6 @@ var (
 
 	loadedHooksFromFiles = make(map[string]hook.Hooks)
 
-	signals chan os.Signal
 	pidFile *pidfile.PIDFile
 	setUID  = 0
 	setGID  = 0
@@ -336,7 +335,8 @@ func Main(buildVersion, manifestPublicKey string) {
 	log.Println("version " + version + " starting")
 
 	// set os signal watcher
-	setupSignals()
+	stopContext, stopSignals := setupSignals()
+	defer stopSignals()
 
 	if err := initializeHookSources(); err != nil {
 		log.Fatalf("error initializing hooks sources: %v", err)
@@ -390,6 +390,12 @@ func Main(buildVersion, manifestPublicKey string) {
 		options := network.AgentOptions{Version: version, Hooks: provider, Downstream: hub}
 		if networkConfig.Agent.WithWebhook {
 			options.WebhookHandler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				finish, err := serviceExecutions.begin()
+				if err != nil {
+					http.Error(w, "Service is stopping.", http.StatusServiceUnavailable)
+					return
+				}
+				defer finish()
 				prefix := makeBaseURL(hooksURLPrefix) + "/"
 				if !strings.HasPrefix(req.URL.Path, prefix) || !network.ValidHookID(strings.TrimPrefix(req.URL.Path, prefix)) {
 					http.NotFound(w, req)
@@ -406,9 +412,7 @@ func Main(buildVersion, manifestPublicKey string) {
 		}
 		if onlyViaHub {
 			log.Print("serving hooks only through the network hub")
-			if err := network.RunAgent(ctx, networkConfig.Agent, options); err != nil {
-				log.Printf("network agent stopped: %v", err)
-			}
+			runServiceUntilStopped(stopContext, svr, func() error { return network.RunAgent(ctx, networkConfig.Agent, options) })
 			return
 		}
 		go func() {
@@ -424,7 +428,7 @@ func Main(buildVersion, manifestPublicKey string) {
 		if *adminEnabled {
 			log.Printf("serving admin on http://%s%s", addr, currentAdminAuth.basePath)
 		}
-		log.Print(svr.Serve(ln))
+		runServiceUntilStopped(stopContext, svr, func() error { return svr.Serve(ln) })
 
 		return
 	}
@@ -442,7 +446,7 @@ func Main(buildVersion, manifestPublicKey string) {
 	if *adminEnabled {
 		log.Printf("serving admin on https://%s%s", addr, currentAdminAuth.basePath)
 	}
-	log.Print(svr.ServeTLS(ln, *cert, *key))
+	runServiceUntilStopped(stopContext, svr, func() error { return svr.ServeTLS(ln, *cert, *key) })
 }
 
 func hookHandler(w http.ResponseWriter, r *http.Request) {
@@ -774,6 +778,7 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 	} else {
 		cmd = exec.Command(cmdPath)
 	}
+	cmd.WaitDelay = time.Second
 	cmd.Dir = h.CommandWorkingDirectory
 
 	cmd.Args, errors = h.ExtractCommandArguments(r)

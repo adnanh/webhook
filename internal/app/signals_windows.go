@@ -1,8 +1,13 @@
 //go:build windows
-// +build windows
 
 package app
 
-func setupSignals() {
-	// NOOP: Windows doesn't have signals equivalent to the Unix world.
+import (
+	"context"
+	"os"
+	"os/signal"
+)
+
+func setupSignals() (context.Context, func()) {
+	return signal.NotifyContext(context.Background(), os.Interrupt)
 }
