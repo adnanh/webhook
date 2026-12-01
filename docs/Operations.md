@@ -36,7 +36,7 @@ scripts\install.cmd
 scripts\install.cmd -Version v1.0.0 -InstallDir "D:\Tools\webhook"
 ```
 
-以上版本号仅作格式示例，需替换为真实发布版本。PowerShell 可直接使用 `-Version`、`-InstallDir`、`-Repo`、`-BinaryName` 参数；两个平台均支持以下环境变量：
+以上版本号仅作格式示例，需替换为真实发布版本。PowerShell 可直接使用 `-Version`、`-InstallDir`、`-Repo`、`-BinaryName`、`-Type` 参数；两个平台均支持以下环境变量：
 
 | 环境变量 | 默认值 / 作用 |
 | --- | --- |
@@ -44,12 +44,15 @@ scripts\install.cmd -Version v1.0.0 -InstallDir "D:\Tools\webhook"
 | `WEBHOOK_VERSION` | `latest`，也可指定 `vX.Y.Z` 或 `X.Y.Z`；预发布版本需显式指定 |
 | `WEBHOOK_INSTALL_DIR` | Unix `/usr/local/bin`；Windows `%LOCALAPPDATA%\Programs\webhook` |
 | `WEBHOOK_BINARY_NAME` | `webhook` / `webhook.exe`，仅文件名，Windows 自动补 `.exe` |
+| `WEBHOOK_TYPE` | 首次安装默认 full；已有安装默认保持目标类型，可选 full/webhook/hub/agent |
 
 ```sh
 WEBHOOK_VERSION=v1.0.0 WEBHOOK_INSTALL_DIR="$HOME/.local/bin" sh install.sh
 ```
 
-脚本先将 latest 解析为固定 tag，再下载对应归档及 checksums.txt，强制核验 SHA256，运行新程序确认版本，最后替换目标。下载、校验、解压或版本检查失败时保留原文件。Unix 使用同目录临时文件和重命名，可替换正在运行的二进制；Windows 更新前需停止占用 webhook.exe 的服务或进程。
+脚本先识别已有程序的身份并保持构建类型，再将 latest 解析为固定 tag，再下载对应归档及 checksums.txt，强制核验 SHA256，运行新程序确认类型、平台和版本，最后替换目标。下载、校验、解压或版本检查失败时保留原文件。Unix 使用同目录临时文件和重命名，可替换正在运行的二进制；Windows 更新前需停止占用 webhook.exe 的服务或进程。
+
+当前发行产物仍只有 full，其他类型的选择与保持已用模拟制品测试，真实构建尚待实施。已有安装不允许通过脚本直接变更类型；跨类型请使用下文带迁移配置检查的 `update apply --type ... --force-type-change`。脚本拒绝身份未知的已有文件及符号链接目标，并与内置更新器共用 `<目标>.update.lock`。Windows 脚本仍需在 Windows PowerShell 5.1 和 PowerShell 7 完成运行验收。
 
 安装脚本只替换指定目录下的程序，不修改服务配置，也不自动重启服务。更新已有安装时，`WEBHOOK_INSTALL_DIR` / `-InstallDir` 应指向原安装目录；安装后手动重启服务。需要更新状态和回滚记录时，使用下文内置 `webhook update` 命令。
 
@@ -64,7 +67,7 @@ webhook -version
 
 `-build-info`（也接受 `--build-info`）输出单个 JSON 对象，然后退出，不加载 Hook、不监听端口、不创建 PID 或运行控制资源。JSON 字段为：`schemaVersion`（当前 1）、`product`（webhook）、`version`、`binaryType`（当前 full）、`os`、`arch` 和 `repository`。查询在服务参数校验前执行，但显式提供的总配置仍须可读取和解析；更新器应单独调用该参数。它不能与 `-version` 或 `-list-cipher-suites` 同时使用。
 
-两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。当前尚未提供 hub、agent、纯 webhook 的独立构建，因此身份始终为 full，也没有设置类型的运行参数。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询、类型化清单和显式类型变更协议；独立构建及安装脚本的类型选择仍待实施，当前发行产物只有 full。
+两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。当前尚未提供 hub、agent、纯 webhook 的独立构建，因此身份始终为 full，也没有设置类型的运行参数。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询、类型化清单和显式类型变更协议；安装脚本也已接入类型选择与保持；独立构建仍待实施，当前发行产物只有 full。
 
 ## 历史版本迁移
 
@@ -178,7 +181,7 @@ webhook update rollback --state-dir /var/lib/webhook/update
 
 在线检查和应用默认读取被替换程序的真实版本与类型，`check --target` 也适用。默认保持类型，缺少对应系统/架构/类型的产物即失败，不回退为 full。新客户端优先读取 `update-manifest-v2.json`（schemaVersion=2，每项明确 `binaryType`）；仅该文件返回 HTTP 404 时读取旧 `update-manifest.json`（schemaVersion=1，仅 full）。格式错误、签名错误及其他 HTTP 错误不会降级。两个清单分别使用同名 `.sig` 签名；发行流程保留原 full 归档名和旧清单，兼容历史更新器。候选程序的版本须与清单精确匹配（允许 v 前缀差异），类型也须匹配所选制品。备份状态的原版本和类型来自被替换程序。当前发行流程仍只生成 full 产物。
 
-应用/回滚不会自动重启已运行服务，之后执行对应服务管理命令，例如 `sudo systemctl restart webhook`。Windows 文件替换采用平台专用流程，仍需确认服务重启成功。在线应用、本地应用和回滚共用目标目录下的 `<目标>.update.lock` 与状态目录下的 `.webhook-update.lock`，并发操作直接报错。不同目标应使用不同状态目录。进程异常退出可能残留锁；确认没有更新进程后可删除报错中给出的锁文件。安装脚本暂未接入此锁，仍须避免与其他更新操作同时运行。
+应用/回滚不会自动重启已运行服务，之后执行对应服务管理命令，例如 `sudo systemctl restart webhook`。Windows 文件替换采用平台专用流程，仍需确认服务重启成功。在线应用、本地应用和回滚共用目标目录下的 `<目标>.update.lock` 与状态目录下的 `.webhook-update.lock`，并发操作直接报错。不同目标应使用不同状态目录。进程异常退出可能残留锁；确认没有更新进程后可删除报错中给出的锁文件。安装脚本也使用同一个目标锁，不写入内置更新器的状态目录。
 
 Admin 只提供认证后的状态和检查，不提供安装接口。`update-enabled: false` 禁用 Admin 检查，并不禁用独立 CLI 子命令。
 

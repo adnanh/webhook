@@ -27,17 +27,50 @@ class InstallerTests(unittest.TestCase):
         cls.suite_dir = Path(cls.suite.name)
         source = cls.suite_dir / "main.go"
         source.write_text('''package main
-import ("fmt"; "os"; "time")
+import ("encoding/json"; "fmt"; "os"; "runtime"; "time")
 var version = "9.8.7"
+var binaryType = "full"
+var identityMode = "modern"
 func main() {
     if len(os.Args) > 1 && os.Args[1] == "--hold" { time.Sleep(time.Hour); return }
-    fmt.Println("webhook version " + version)
+    if len(os.Args) > 1 && os.Args[1] == "-build-info" {
+        switch identityMode {
+        case "legacy": fmt.Fprintln(os.Stderr,"flag provided but not defined: -build-info"); os.Exit(2)
+        case "unknown": fmt.Fprintln(os.Stderr,"identity unavailable"); os.Exit(2)
+        case "malformed": fmt.Println("not JSON"); return
+        case "duplicate": fmt.Printf(`{"schemaVersion":1,"product":"webhook","version":"%s","binaryType":"hub","binaryType":"full","os":"%s","arch":"%s","repository":"fixtures/webhook"}`,version,runtime.GOOS,runtime.GOARCH); return
+        }
+        goos := runtime.GOOS
+        if identityMode == "platform" { goos = "wrong" }
+        json.NewEncoder(os.Stdout).Encode(struct {
+            SchemaVersion int `json:"schemaVersion"`
+            Product string `json:"product"`
+            Version string `json:"version"`
+            BinaryType string `json:"binaryType"`
+            OS string `json:"os"`
+            Arch string `json:"arch"`
+            Repository string `json:"repository"`
+        }{1,"webhook",version,binaryType,goos,runtime.GOARCH,"fixtures/webhook"})
+        return
+    }
+    if len(os.Args) > 1 && os.Args[1] == "-version" { fmt.Println("webhook version " + version); return }
+    os.Exit(2)
 }
 ''')
         cls.binary = cls.suite_dir / ("webhook.exe" if WINDOWS else "webhook")
         subprocess.run(["go", "build", "-o", str(cls.binary), str(source)], check=True, cwd=ROOT)
         cls.wrong_version_binary = cls.suite_dir / ("wrong-version.exe" if WINDOWS else "wrong-version")
         subprocess.run(["go", "build", "-ldflags=-X main.version=9.8.6", "-o", str(cls.wrong_version_binary), str(source)], check=True, cwd=ROOT)
+        cls.types = {"full": cls.binary}
+        for kind in ("webhook", "hub", "agent"):
+            binary = cls.suite_dir / ("fixture-" + kind + (".exe" if WINDOWS else ""))
+            subprocess.run(["go", "build", "-ldflags=-X main.binaryType=" + kind, "-o", str(binary), str(source)], check=True, cwd=ROOT)
+            cls.types[kind] = binary
+        cls.identity_fixtures = {}
+        for mode in ("legacy", "unknown", "malformed", "duplicate", "platform"):
+            binary = cls.suite_dir / (mode + (".exe" if WINDOWS else ""))
+            subprocess.run(["go", "build", "-ldflags=-X main.identityMode=" + mode, "-o", str(binary), str(source)], check=True, cwd=ROOT)
+            cls.identity_fixtures[mode] = binary
         cls.goos = "windows" if WINDOWS else platform.system().lower()
         cls.arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64",
                     "arm64": "arm64", "i386": "386", "i686": "386"}[platform.machine().lower()]
@@ -57,7 +90,7 @@ func main() {
         self.install_dir.mkdir()
         self.target = self.install_dir / ("custom-webhook.exe" if WINDOWS else "custom-webhook")
         self.env = dict(os.environ, WEBHOOK_REPO="fixtures/webhook", WEBHOOK_VERSION="latest",
-                        WEBHOOK_INSTALL_DIR=str(self.install_dir), WEBHOOK_BINARY_NAME=self.target.name)
+                        WEBHOOK_INSTALL_DIR=str(self.install_dir), WEBHOOK_BINARY_NAME=self.target.name, WEBHOOK_TYPE="")
         # PowerShell temp files must stay in the test workspace too.
         self.env.update(TMP=str(self.work), TEMP=str(self.work), TMPDIR=str(self.work))
         self.make_archive()
@@ -68,7 +101,7 @@ func main() {
             self.prepare_shell()
 
     def make_archive(self, member=None, binary=None):
-        name = member or f"{self.bundle_name}/{self.binary.name}"
+        name = member or f"{self.bundle_name}/{'webhook.exe' if WINDOWS else 'webhook'}"
         source = binary or self.binary
         archive = self.work / self.asset
         if WINDOWS:
@@ -147,6 +180,7 @@ try {
         probe = subprocess.run([str(self.target), "-version"], capture_output=True, text=True, check=True)
         self.assertEqual(probe.stdout.strip(), "webhook version " + VERSION)
         self.assertFalse(list(self.install_dir.glob(".*.tmp")))
+        self.assertFalse(Path(str(self.target) + ".update.lock").exists())
 
     def assert_failure(self, result, expected_error):
         output = result.stdout + result.stderr
@@ -156,10 +190,77 @@ try {
         self.assertIn(expected_error.casefold(), " ".join(plain.casefold().split()), output)
 
     def assert_preserves_existing(self, expected_error):
-        self.target.write_bytes(b"previous version")
+        shutil.copy2(self.wrong_version_binary, self.target)
+        previous = self.target.read_bytes()
         result = self.run_installer()
         self.assert_failure(result, expected_error)
-        self.assertEqual(self.target.read_bytes(), b"previous version")
+        self.assertEqual(self.target.read_bytes(), previous)
+        self.assertFalse(Path(str(self.target) + ".update.lock").exists())
+
+    def select_bundle(self, kind, binary=None):
+        self.bundle_name = f"webhook-{kind}-{self.goos}-{self.arch}"
+        self.asset = self.bundle_name + (".zip" if WINDOWS else ".tar.gz")
+        self.make_archive(binary=binary or self.types[kind])
+        self.set_checksums()
+
+    def test_fresh_typed_install_and_repeat_preserves_type(self):
+        for kind in ("webhook", "hub", "agent"):
+            with self.subTest(kind=kind):
+                if self.target.exists():
+                    self.target.unlink()
+                self.select_bundle(kind)
+                self.env["WEBHOOK_TYPE"] = kind
+                self.assert_success(self.run_installer())
+                self.env["WEBHOOK_TYPE"] = ""
+                self.assert_success(self.run_installer())
+                probe = subprocess.run([str(self.target), "-build-info"], capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(probe.stdout)["binaryType"], kind)
+
+    def test_explicit_cross_type_requires_cli(self):
+        shutil.copy2(self.types["hub"], self.target)
+        previous = self.target.read_bytes()
+        self.env["WEBHOOK_TYPE"] = "full"
+        self.assert_failure(self.run_installer(), "--force-type-change")
+        self.assertEqual(self.target.read_bytes(), previous)
+
+    def test_missing_typed_asset_never_falls_back_to_full(self):
+        shutil.copy2(self.types["hub"], self.target)
+        previous = self.target.read_bytes()
+        self.assert_failure(self.run_installer(), "exactly one checksum" if WINDOWS else "failed to download")
+        self.assertEqual(self.target.read_bytes(), previous)
+
+    def test_candidate_wrong_type_is_rejected(self):
+        self.select_bundle("hub", binary=self.binary)
+        shutil.copy2(self.types["hub"], self.target)
+        previous = self.target.read_bytes()
+        self.assert_failure(self.run_installer(), "unexpected build type")
+        self.assertEqual(self.target.read_bytes(), previous)
+
+    def test_legacy_full_identity_is_supported(self):
+        self.make_archive(binary=self.identity_fixtures["legacy"])
+        self.set_checksums()
+        self.assert_success(self.run_installer())
+        self.assert_success(self.run_installer())
+
+    def test_bad_identity_is_not_treated_as_legacy(self):
+        for mode in ("unknown", "malformed", "duplicate", "platform"):
+            with self.subTest(mode=mode):
+                shutil.copy2(self.identity_fixtures[mode], self.target)
+                previous = self.target.read_bytes()
+                self.assert_failure(self.run_installer(), "build identity")
+                self.assertEqual(self.target.read_bytes(), previous)
+
+    def test_unknown_existing_file_is_preserved(self):
+        self.target.write_bytes(b"unrecognized file")
+        self.assert_failure(self.run_installer(), "build identity" if WINDOWS else "identify installed")
+        self.assertEqual(self.target.read_bytes(), b"unrecognized file")
+
+    def test_busy_lock_is_preserved(self):
+        lock = Path(str(self.target) + ".update.lock")
+        lock.write_text("active updater")
+        self.assert_failure(self.run_installer(), "update lock")
+        self.assertEqual(lock.read_text(), "active updater")
+        self.assertFalse(self.target.exists())
 
     def test_latest_install_and_repeat_update(self):
         self.assert_success(self.run_installer())
