@@ -1,3 +1,5 @@
+//go:build !hub
+
 package app
 
 import (
@@ -16,7 +18,6 @@ import (
 )
 
 var (
-	responseHeaders  hook.ResponseHeaders
 	hooksFiles       hook.HooksFiles
 	hooksDirectories hook.HooksFiles
 

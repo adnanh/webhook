@@ -269,3 +269,7 @@ func directoryHooksFiles(directory string) ([]string, error) {
 	sort.Strings(files)
 	return files, nil
 }
+
+func readLocalHooks(o localHookOptions) ([]localHookFile, error) {
+	return readLocalHookSources(o, true)
+}

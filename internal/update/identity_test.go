@@ -147,6 +147,9 @@ func TestLocalUpdateIdentityPreservesTarget(t *testing.T) {
 	t.Setenv("WEBHOOK_PROBE_TARGET_JSON", identityJSON(t, buildinfo.Current("1.2.3")))
 	bad := buildinfo.Current("1.2.4")
 	bad.BinaryType = "hub"
+	if buildinfo.BinaryType == buildinfo.TypeHub {
+		bad.BinaryType = buildinfo.TypeFull
+	}
 	t.Setenv("WEBHOOK_PROBE_JSON", identityJSON(t, bad))
 	stateDir := filepath.Join(t.TempDir(), "state")
 	if _, err := ApplyLocal(context.Background(), binary, target, stateDir); err == nil {

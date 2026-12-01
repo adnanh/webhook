@@ -1,6 +1,11 @@
+//go:build !hub
+
 package app
 
 import "flag"
+
+const supportsLocalHooks = true
+const supportsAgentCommand = supportsNetwork
 
 var (
 	noPanic         = flag.Bool("nopanic", false, "未开启详细日志时，允许在无法加载 Hook 的情况下继续运行")
@@ -14,5 +19,4 @@ var (
 func registerLocalHookFlags() {
 	flag.Var(&hooksFiles, "hooks", "Hook 配置文件路径（JSON 或 YAML），可重复指定以加载多个文件")
 	flag.Var(&hooksDirectories, "hooks-dir", "包含 JSON 或 YAML Hook 配置的目录，可重复指定；自动监视目录变化")
-	flag.Var(&responseHeaders, "header", "返回的响应头，格式为 名称=值，可重复指定")
 }

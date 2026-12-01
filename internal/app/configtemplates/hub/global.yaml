@@ -1,0 +1,9 @@
+# Hub 公共配置；与 hub 模块组合，启动前配置节点凭据及路由。
+ip: 0.0.0.0
+port: 9000
+verbose: false
+shutdown-timeout: 30s
+max-body-size: 10485760
+# real-ip-header: X-Real-IP
+# trusted-proxies: 127.0.0.1,::1
+# access-whitelist: 127.0.0.1,::1

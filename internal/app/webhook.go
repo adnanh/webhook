@@ -76,6 +76,7 @@ func Main(buildVersion, manifestPublicKey string) {
 	}
 
 	registerLocalHookFlags()
+	flag.Var(&responseHeaders, "header", "返回的响应头，格式为 名称=值，可重复指定")
 
 	// register platform-specific flags
 	platformFlags()
@@ -307,7 +308,11 @@ func Main(buildVersion, manifestPublicKey string) {
 
 	// Serve HTTP
 	if !*secure {
-		log.Printf("serving hooks on http://%s%s", addr, makeHumanPattern(hooksURLPrefix))
+		if supportsLocalHooks {
+			log.Printf("serving hooks on http://%s%s", addr, makeHumanPattern(hooksURLPrefix))
+		} else {
+			log.Printf("serving hub on http://%s", addr)
+		}
 		if *adminEnabled {
 			log.Printf("serving admin on http://%s%s", addr, currentAdminAuth.basePath)
 		}
@@ -325,7 +330,11 @@ func Main(buildVersion, manifestPublicKey string) {
 	}
 	svr.TLSNextProto = make(map[string]func(*http.Server, *tls.Conn, http.Handler)) // disable http/2
 
-	log.Printf("serving hooks on https://%s%s", addr, makeHumanPattern(hooksURLPrefix))
+	if supportsLocalHooks {
+		log.Printf("serving hooks on https://%s%s", addr, makeHumanPattern(hooksURLPrefix))
+	} else {
+		log.Printf("serving hub on https://%s", addr)
+	}
 	if *adminEnabled {
 		log.Printf("serving admin on https://%s%s", addr, currentAdminAuth.basePath)
 	}

@@ -252,6 +252,7 @@ func TestConcurrentUpdateEntrypointsShareTargetLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := buildinfo.Current("1.2.3")
+	old.BinaryType = buildinfo.TypeFull
 	next := old
 	next.BinaryType = "hub"
 	t.Setenv("WEBHOOK_PROBE_TARGET", canonical)

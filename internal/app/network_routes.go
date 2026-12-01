@@ -68,7 +68,10 @@ func validateNetworkRoutes(cfg *network.HubConfig) error {
 	type appRoute struct{ name, path string }
 	hooksPath := "/" + strings.Trim(*hooksURLPrefix, "/")
 	statusPath := "/" + strings.Trim(*statusURLPrefix, "/")
-	appPaths := []appRoute{{"urlprefix", hooksPath}, {"status-path", statusPath}}
+	appPaths := []appRoute{{"status-path", statusPath}}
+	if supportsLocalHooks {
+		appPaths = append(appPaths, appRoute{"urlprefix", hooksPath})
+	}
 	if *adminEnabled {
 		appPaths = append(appPaths, appRoute{"admin-path", "/" + strings.Trim(*adminURLPrefix, "/")})
 	}

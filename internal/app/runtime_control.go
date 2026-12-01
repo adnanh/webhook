@@ -1,3 +1,5 @@
+//go:build !hub
+
 package app
 
 import (
@@ -48,16 +50,6 @@ type controlResponse struct {
 	Error      string            `json:"error,omitempty"`
 }
 
-func canonicalRuntimePath(p string) (string, error) {
-	if p == "" {
-		return "", nil
-	}
-	p, e := filepath.Abs(p)
-	if e != nil {
-		return "", e
-	}
-	return filepath.EvalSymlinks(p)
-}
 func hashRuntimeBytes(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 func stopRuntimeControl() {
 	runtimeCleanupMu.Lock()

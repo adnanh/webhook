@@ -1,3 +1,5 @@
+//go:build !hub
+
 package app
 
 import (
@@ -102,16 +104,6 @@ func runHooksCommand(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func writeManagementJSON(stdout, stderr io.Writer, value interface{}) int {
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(value); err != nil {
-		fmt.Fprintln(stderr, "输出失败:", err)
-		return 1
-	}
-	return 0
-}
-
 func redactManagementHook(h hook.Hook, reveal bool) interface{} {
 	data, _ := json.Marshal(h)
 	var value interface{}
@@ -139,8 +131,4 @@ func redactManagementHook(h hook.Hook, reveal bool) interface{} {
 	}
 	visit(value)
 	return map[string]interface{}{"hook": value, "notice": "已隐藏已知密钥字段；其他字段仍可能含敏感数据。"}
-}
-
-func readLocalHooks(o localHookOptions) ([]localHookFile, error) {
-	return readLocalHookSources(o, true)
 }

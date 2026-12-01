@@ -179,7 +179,15 @@ func prepareServiceInstall(s serviceInstallSpec) (serviceInstallSpec, error) {
 	if s.RuntimeDirectory != "/run/webhook" && (s.RuntimeDirectory == "/run" || strings.HasPrefix(s.RuntimeDirectory, "/run/")) {
 		return s, errors.New("首版仅支持 /run/webhook 或持久目录中的自定义 runtime-dir")
 	}
-	// A readable and structurally valid hook set is an installation prerequisite.
+	if !supportsLocalHooks {
+		if err := validateBuildConfigFields(cfg); err != nil {
+			return s, err
+		}
+		if err := validateUpdateMigration(s.Config, s.Directory, "hub"); err != nil {
+			return s, err
+		}
+	}
+	// A readable and structurally valid configuration is an installation prerequisite.
 	if _, e = readLocalHooks(localHookOptions{Config: s.Config, Directory: s.Directory}); e != nil {
 		return s, e
 	}
@@ -227,7 +235,10 @@ func renderServiceUnitWithPolicy(s serviceInstallSpec, legacy, shutdownPolicy bo
 		return nil, errors.New("systemd 工作目录和用户不能以空白或反斜杠结尾")
 	}
 	parts := []string{}
-	args := []string{s.Executable, "-config", s.Config, "-runtime-dir", s.RuntimeDirectory}
+	args := []string{s.Executable, "-config", s.Config}
+	if supportsLocalHooks {
+		args = append(args, "-runtime-dir", s.RuntimeDirectory)
+	}
 	var stopSeconds int64
 	if shutdownPolicy {
 		value := s.ShutdownTimeout

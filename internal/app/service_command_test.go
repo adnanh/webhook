@@ -34,7 +34,11 @@ func TestServiceInstallSnapshotsShutdownTimeout(t *testing.T) {
 		{"shutdown-timeout: -1s\n", "", false}, {"shutdown-timeout: true\n", "", false},
 	} {
 		config := filepath.Join(dir, "webhook.yaml")
-		if err := os.WriteFile(config, []byte(fmt.Sprintf("hooks: [%q]\n%s", hooks, tc.value)), 0600); err != nil {
+		configuration := fmt.Sprintf("hooks: [%q]\n%s", hooks, tc.value)
+		if !supportsLocalHooks {
+			configuration = "network:\n  mode: hub\n  hub:\n    nodes:\n      - id: node\n        token: " + strings.Repeat("x", 32) + "\n        services: [webhook]\n" + tc.value
+		}
+		if err := os.WriteFile(config, []byte(configuration), 0600); err != nil {
 			t.Fatal(err)
 		}
 		spec, err := prepareServiceInstall(serviceInstallSpec{Config: config, Directory: dir, User: u.Username})
@@ -46,6 +50,12 @@ func TestServiceInstallSnapshotsShutdownTimeout(t *testing.T) {
 		}
 		if err != nil || spec.ShutdownTimeout != tc.want {
 			t.Fatalf("grace=%q want=%q err=%v", spec.ShutdownTimeout, tc.want, err)
+		}
+		if !supportsLocalHooks {
+			unit, err := renderManagedUnit(spec)
+			if err != nil || strings.Contains(string(unit), "-runtime-dir") {
+				t.Fatalf("hub unit includes local control flags: %v %s", err, unit)
+			}
 		}
 	}
 }

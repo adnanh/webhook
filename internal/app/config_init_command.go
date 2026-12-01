@@ -33,7 +33,11 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	setCommandHelp(fs, "在新目录或空目录生成最小配置；拒绝覆盖已有文件。")
 	target := fs.String("dir", "", "目标目录（必填）")
-	profile := fs.String("profile", "global", "场景："+configProfiles)
+	defaultProfile := "global"
+	if !supportsLocalHooks {
+		defaultProfile = "hub"
+	}
+	profile := fs.String("profile", defaultProfile, "场景："+configProfiles)
 	format := fs.String("format", "yaml", "格式：yaml（带注释）或 json（无注释）")
 	dry := fs.Bool("dry-run", false, "只预览，不创建目录或文件")
 	_ = fs.Bool("json", false, "输出 JSON")
@@ -105,7 +109,15 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	instructions := fmt.Sprintf("配置场景：%s\n启动：webhook --config %s\n初始 Hook 集合为空，/status 可能显示 degraded。\n列出所有配置模板及用途：webhook config template list\n新增 Hook：先生成 hook 模板，编辑后通过 hooks add --config %s --file %s --from Hook对象文件 添加。\n配置使用绝对路径，搬迁目录后需更新路径。\n不自动启动服务、不安装系统服务；参考功能说明已嵌入 YAML 注释，JSON 不含注释。\n", *profile, configName, configName, hooksName)
 	artifacts := map[string][]byte{configName: configuration, hooksName: hooksData, "README.txt": []byte(instructions)}
-	result := map[string]interface{}{"directory": dir, "profile": *profile, "format": *format, "dryRun": *dry, "created": !*dry, "files": []string{configName, hooksName, "README.txt"}, "configuration": string(configuration)}
+	files := []string{configName, hooksName, "README.txt"}
+	writeOrder := []string{hooksName, configName, "README.txt"}
+	if !supportsLocalHooks {
+		delete(artifacts, hooksName)
+		artifacts["README.txt"] = []byte("Hub 配置：启动前填写节点凭据及公开路由。\n启动：webhook --config " + configName + "\n")
+		files = []string{configName, "README.txt"}
+		writeOrder = files
+	}
+	result := map[string]interface{}{"directory": dir, "profile": *profile, "format": *format, "dryRun": *dry, "created": !*dry, "files": files, "configuration": string(configuration)}
 	if *dry {
 		return writeManagementJSON(stdout, stderr, result)
 	}
@@ -140,7 +152,7 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 			_ = os.Remove(dir)
 		}
 	}()
-	for _, name := range []string{hooksName, configName, "README.txt"} {
+	for _, name := range writeOrder {
 		path := filepath.Join(dir, name)
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {

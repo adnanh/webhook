@@ -66,6 +66,9 @@ func validateUpdateMigration(config, directory, kind string) error {
 			return errors.New("纯 webhook 构建不支持组网配置")
 		}
 	case "hub":
+		if err := validateHubConfigFields(cfg); err != nil {
+			return err
+		}
 		if nc == nil || nc.mode != "hub" || hasMigrationHooks(cfg) {
 			return errors.New("hub 构建需要纯 hub 配置且不能加载本地 Hook 来源")
 		}

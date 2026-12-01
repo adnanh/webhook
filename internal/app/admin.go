@@ -22,7 +22,7 @@ import (
 )
 
 var (
-	adminEnabled      = flag.Bool("admin", false, "启用管理 Hook 的 Admin 页面和 API")
+	adminEnabled      = flag.Bool("admin", false, "启用 Admin 管理页面和 API")
 	adminURLPrefix    = flag.String("admin-path", "admin", "Admin 页面和 API 的 URL 前缀")
 	adminTOTPSecret   = flag.String("admin-totp-secret", "", "Admin 登录使用的 Base32 编码 TOTP 密钥")
 	adminJWTSecret    = flag.String("admin-jwt-secret", "", "签名 Admin JWT 会话使用的密钥")
