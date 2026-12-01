@@ -160,12 +160,25 @@ function Invoke-WebRequest {
     } else { throw "Unexpected download URL: $Uri" }
     Copy-Item -LiteralPath (Join-Path $env:FIXTURES $Name) -Destination $OutFile
 }
-# Do not persist test installation directories in the runner's user PATH.
-$PreviousPath = [Environment]::GetEnvironmentVariable("Path", "User")
-try {
-    & (Join-Path $env:INSTALLER_ROOT "scripts/install.ps1")
-} finally {
-    [Environment]::SetEnvironmentVariable("Path", $PreviousPath, "User")
+# Keep PATH logic, replacing only the user-registry boundary with memory.
+# Tests must never write user PATH, including on failure.
+class InstallerTestEnvironment {
+    static [string] $UserPath = "fixture-path"
+    static [string] GetEnvironmentVariable([string] $Name, [string] $Target) {
+        if ($Name -cne "Path" -or $Target -cne "User") { throw "Unexpected environment read" }
+        return [InstallerTestEnvironment]::UserPath
+    }
+    static [void] SetEnvironmentVariable([string] $Name, [string] $Value, [string] $Target) {
+        if ($Name -cne "Path" -or $Target -cne "User") { throw "Unexpected environment write" }
+        [InstallerTestEnvironment]::UserPath = $Value
+    }
+}
+$Installer = [IO.File]::ReadAllText((Join-Path $env:INSTALLER_ROOT "scripts/install.ps1"))
+if ([regex]::Matches($Installer, '\\[Environment\\]::').Count -ne 2) { throw "Installer environment boundary changed" }
+$Installer = $Installer.Replace('[Environment]::', '[InstallerTestEnvironment]::')
+& ([scriptblock]::Create($Installer))
+if (([InstallerTestEnvironment]::UserPath -split ';') -notcontains $env:WEBHOOK_INSTALL_DIR) {
+    throw "Installer did not add its directory to user PATH"
 }
 ''')
         self.env.update(FIXTURES=str(self.work), INSTALLER_ROOT=str(ROOT))
@@ -251,9 +264,17 @@ try {
                 self.assertEqual(self.target.read_bytes(), previous)
 
     def test_unknown_existing_file_is_preserved(self):
-        self.target.write_bytes(b"unrecognized file")
-        self.assert_failure(self.run_installer(), "build identity" if WINDOWS else "identify installed")
-        self.assertEqual(self.target.read_bytes(), b"unrecognized file")
+        contents = [b"unrecognized file"]
+        if WINDOWS:
+            # DOS-looking files still must not reach the Windows loader.
+            contents += [b"MZ" + bytes(62),
+                         b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"bad!"]
+        for content in contents:
+            with self.subTest(header=content[:2], size=len(content)):
+                self.target.write_bytes(content)
+                self.assert_failure(self.run_installer(), "build identity" if WINDOWS else "identify installed")
+                self.assertEqual(self.target.read_bytes(), content)
+                self.assertFalse(Path(str(self.target) + ".update.lock").exists())
 
     def test_busy_lock_is_preserved(self):
         lock = Path(str(self.target) + ".update.lock")
@@ -342,6 +363,19 @@ try {
         result = subprocess.run(["cmd.exe", "/d", "/c", str(ROOT / "scripts/install.cmd"),
                                  "-BinaryName", "../outside"], env=self.env, capture_output=True, text=True, timeout=30)
         self.assert_failure(result, "filename")
+
+    @unittest.skipUnless(WINDOWS, "Windows file sharing prevents replacement")
+    def test_update_locked_windows_binary(self):
+        shutil.copy2(self.wrong_version_binary, self.target)
+        previous = self.target.read_bytes()
+        # The CRT read handle permits reads (including identity probes), but
+        # denies delete sharing. A running process alone need not deny rename.
+        with self.target.open("rb"):
+            self.assert_failure(self.run_installer(), "Stop the running webhook service/process")
+            self.assertEqual(self.target.read_bytes(), previous)
+            self.assertFalse(Path(str(self.target) + ".update.lock").exists())
+            self.assertFalse(list(self.install_dir.glob(".*.tmp")))
+        self.assert_success(self.run_installer())
 
     @unittest.skipIf(WINDOWS, "Windows requires stopping running executables")
     def test_update_running_unix_binary(self):

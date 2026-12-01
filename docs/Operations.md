@@ -52,7 +52,7 @@ WEBHOOK_VERSION=v1.0.0 WEBHOOK_INSTALL_DIR="$HOME/.local/bin" sh install.sh
 
 脚本先识别已有程序的身份并保持构建类型，再将 latest 解析为固定 tag，再下载对应归档及 checksums.txt，强制核验 SHA256，运行新程序确认类型、平台和版本，最后替换目标。下载、校验、解压或版本检查失败时保留原文件。Unix 使用同目录临时文件和重命名，可替换正在运行的二进制；Windows 更新前需停止占用 webhook.exe 的服务或进程。
 
-当前发行产物仍只有 full，其他类型的选择与保持已用模拟制品测试，真实构建尚待实施。已有安装不允许通过脚本直接变更类型；跨类型请使用下文带迁移配置检查的 `update apply --type ... --force-type-change`。脚本拒绝身份未知的已有文件及符号链接目标，并与内置更新器共用 `<目标>.update.lock`。Windows 脚本仍需在 Windows PowerShell 5.1 和 PowerShell 7 完成运行验收。
+当前发行产物仍只有 full，其他类型的选择与保持已用模拟制品测试，真实构建尚待实施。已有安装不允许通过脚本直接变更类型；跨类型请使用下文带迁移配置检查的 `update apply --type ... --force-type-change`。脚本拒绝身份未知的已有文件及符号链接目标，并与内置更新器共用 `<目标>.update.lock`。Windows PowerShell 5.1 和 PowerShell 7 的离线安装测试已通过，覆盖身份、类型保持、旧版兼容、目标锁及文件占用失败后的恢复；测试中的用户 PATH 写入已隔离为内存状态，不修改注册表。该验收不代表真实角色制品已拆分，也不代表生产服务已完成实机验收。
 
 安装脚本只替换指定目录下的程序，不修改服务配置，也不自动重启服务。更新已有安装时，`WEBHOOK_INSTALL_DIR` / `-InstallDir` 应指向原安装目录；安装后手动重启服务。需要更新状态和回滚记录时，使用下文内置 `webhook update` 命令。
 

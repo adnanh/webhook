@@ -67,6 +67,18 @@ function Expand-ReleaseZip([string] $Archive, [string] $Destination) {
 }
 
 function Invoke-IdentityProbe([string] $Program, [string] $Argument) {
+    # Reject malformed files before asking the Windows loader to start them.
+    # Loader error dialogs can block Start itself, outside WaitForExit's timeout.
+    $Stream = [IO.File]::OpenRead($Program)
+    try {
+        $Reader = New-Object IO.BinaryReader($Stream)
+        if ($Stream.Length -lt 64 -or $Reader.ReadUInt16() -ne 0x5A4D) { throw "Invalid executable header" }
+        $Stream.Position = 60
+        $PEOffset = $Reader.ReadUInt32()
+        if ($PEOffset -lt 64 -or $PEOffset -gt ($Stream.Length - 4)) { throw "Invalid executable header" }
+        $Stream.Position = $PEOffset
+        if ($Reader.ReadUInt32() -ne 0x00004550) { throw "Invalid executable header" }
+    } finally { $Stream.Dispose() }
     $Process = New-Object Diagnostics.Process
     $Process.StartInfo.FileName = $Program
     $Process.StartInfo.Arguments = $Argument
