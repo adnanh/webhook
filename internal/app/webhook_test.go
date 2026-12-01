@@ -1,4 +1,4 @@
-//go:build !hub
+//go:build !hub && !agent
 
 package app
 
@@ -697,15 +697,6 @@ func waitForServer(t *testing.T, httpClient *http.Client, url string, status int
 		}
 	}
 	t.Fatalf("Server failed to respond in %v", timeout)
-}
-
-func killAndWait(cmd *exec.Cmd) {
-	if cmd == nil || cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-		return
-	}
-
-	cmd.Process.Kill()
-	cmd.Wait()
 }
 
 func startWebhookServer(t *testing.T, webhookBin, configPath string, extraArgs ...string) (*exec.Cmd, *buffer, string) {

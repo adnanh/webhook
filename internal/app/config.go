@@ -14,6 +14,10 @@ import (
 // It is extracted from os.Args before flag.Parse() runs.
 var configFile string
 
+// Successfully loaded field names are retained for role-specific rejection of
+// settings that would otherwise be ignored after CLI overrides select a role.
+var configuredServiceFields map[string]interface{}
+
 // An inline network section is parsed after CLI flags so -network-config can
 // override it in the same way as other command-line options.
 var inlineNetworkConfig []byte
@@ -101,6 +105,7 @@ func loadConfigFile(path string) error {
 		}
 	}
 
+	configuredServiceFields = cfg
 	return nil
 }
 

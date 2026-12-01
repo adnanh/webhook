@@ -1,4 +1,4 @@
-//go:build !windows && !hub
+//go:build !windows && !hub && !agent
 
 package app
 

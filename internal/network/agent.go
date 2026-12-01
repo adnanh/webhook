@@ -32,7 +32,7 @@ type Agent struct {
 	sem         chan struct{}
 	wg          sync.WaitGroup
 	hooks       func() []HookInfo
-	downstream  *Hub
+	downstream  downstreamHub
 	webhook     http.Handler
 	handlers    map[string]http.Handler
 	info        AgentInfo
@@ -54,7 +54,7 @@ type AgentOptions struct {
 	Temporary      bool
 	ExpiresAt      *time.Time
 	Hooks          func() []HookInfo
-	Downstream     *Hub
+	Downstream     downstreamHub
 	WebhookHandler http.Handler
 	Handlers       map[string]http.Handler
 	ShareNames     []string

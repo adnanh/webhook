@@ -1,4 +1,4 @@
-//go:build !webhook && !hub
+//go:build !webhook && !hub && !agent
 
 package app
 

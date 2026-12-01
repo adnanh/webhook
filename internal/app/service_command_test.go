@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/xtulnx/webhook/internal/buildinfo"
 	"os"
 	"os/user"
 	"path"
@@ -35,6 +36,9 @@ func TestServiceInstallSnapshotsShutdownTimeout(t *testing.T) {
 	} {
 		config := filepath.Join(dir, "webhook.yaml")
 		configuration := fmt.Sprintf("hooks: [%q]\n%s", hooks, tc.value)
+		if buildinfo.BinaryType == buildinfo.TypeAgent {
+			configuration = fmt.Sprintf("hooks: [%q]\nnetwork:\n  mode: agent\n  agent:\n    server: ws://127.0.0.1:9000\n    id: node\n    token: %s\n%s", hooks, strings.Repeat("x", 32), tc.value)
+		}
 		if !supportsLocalHooks {
 			configuration = "network:\n  mode: hub\n  hub:\n    nodes:\n      - id: node\n        token: " + strings.Repeat("x", 32) + "\n        services: [webhook]\n" + tc.value
 		}

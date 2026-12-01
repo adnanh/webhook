@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/xtulnx/webhook/internal/buildinfo"
 	"io"
 	"os"
 	"os/user"
@@ -184,6 +185,11 @@ func prepareServiceInstall(s serviceInstallSpec) (serviceInstallSpec, error) {
 			return s, err
 		}
 		if err := validateUpdateMigration(s.Config, s.Directory, "hub"); err != nil {
+			return s, err
+		}
+	}
+	if buildinfo.BinaryType == buildinfo.TypeAgent {
+		if err := validateUpdateMigration(s.Config, s.Directory, "agent"); err != nil {
 			return s, err
 		}
 	}

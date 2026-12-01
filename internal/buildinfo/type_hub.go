@@ -1,4 +1,4 @@
-//go:build hub && !webhook
+//go:build hub && !webhook && !agent
 
 package buildinfo
 

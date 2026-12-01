@@ -11,6 +11,7 @@ const (
 	TypeFull    = "full"
 	TypeWebhook = "webhook"
 	TypeHub     = "hub"
+	TypeAgent   = "agent"
 )
 
 // Info is the versioned, machine-readable identity of an executable. It contains

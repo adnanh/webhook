@@ -1,4 +1,4 @@
-//go:build hub && !webhook
+//go:build hub && !webhook && !agent
 
 package app
 
@@ -6,6 +6,8 @@ import "embed"
 
 //go:embed configtemplates/hub/*.yaml configtemplates/network-hub.yaml
 var configurationTemplates embed.FS
+
+const defaultConfigProfile = "hub"
 
 const configProfiles = "hub"
 

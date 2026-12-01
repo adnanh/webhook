@@ -150,6 +150,12 @@ Hub 不执行业务 Hook，不等于禁止所有子进程：更新器读取候�
 
 本步最终 macOS full 全仓测试（app 包 55.598s）、webhook 全仓测试（app 包 44.335s）及 hub 全仓测试通过，三类 vet、格式与差异检查通过。三类 make build 均通过并分别核对真实身份。hub 的 Linux/Windows amd64 交叉编译通过；抽取公共目录锁后 full/webhook 的 Windows amd64 也重新编译通过，均不代表目标平台实机验收。CI 已补充 hub 构建、测试及 vet，尚未观察远端结果；当前发行流程仍只有 full，未安装系统服务、改动真实 PATH、生产配置或永久 Go 环境。
 
+2026-12-01 真实 agent 构建：新增 `-tags agent` / `make build TYPE=agent`，两个入口报告 agent 身份。专用角色必须使用纯 agent 配置，默认启用本地预配置 Hook 并仅经 Hub 接入；本地 HTTP 组合部署仍由 full 提供，agent 对该组合明确拒绝。full 的原默认值保持不变。组网协议 DTO、认证证明和分享公共工具从 Hub 处理器移至共享文件；Agent 通过最小下游接口兼容 full 级联，专用 agent 实际排除 Hub 服务端与分享入口、Hub 装配及管理路由。HTTP Admin 认证、处理器、前端与参数不进入 agent；本地 CLI、私有 Hook 控制、执行限制及退出流程保留，转发与临时分享继续显式启用。
+
+agent 的模板目录及初始化只提供本角色可用配置，监听/Admin 配置及不支持的模式明确拒绝。角色默认值复用于 CLI 与迁移静态检查；关闭 with_webhook 后，Hook/执行/监视/私有控制字段即使显式为空或 false 也拒绝，避免忽略。真实 agent 专项使用真实 hub 制品和临时 Go 业务夹具验证默认开关、预配置 Hook 执行、私有 CLI 重载、Unix 异步在途任务退出等待；另核对两个入口、版本注入、配置/CLI/模板拒绝以及 Hub/Admin 实现文件和资源未选入。此步仍不代表四种真实制品的升级、切换与回滚整体验收，发行流程仍只有 full。
+
+本步最终 macOS arm64 的四类全仓测试通过：full app 59.218s、webhook app 50.123s、hub app 6.145s、agent app 4.345s；四类 vet、格式与差异检查通过。四类 make build 均通过并核对实际类型身份。agent 的 Linux/Windows amd64 以及 Windows amd64 app 测试二进制仅编译通过，未在这些目标平台执行。CI 已补充 agent 构建、测试及 vet，尚未观察远端结果。未安装系统服务、运行安装脚本、改动真实 PATH、生产配置或永久 Go 环境；Linux/systemd 实机验收仍待完成。
+
 ## 落地记录
 
 2026-11-30 首批针对当前单体实现的改进：

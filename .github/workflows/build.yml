@@ -77,6 +77,15 @@ jobs:
       - name: Vet hub
         run: go vet -tags hub ./...
 
+      - name: Build agent
+        run: go build -tags agent -o webhook-agent${{ runner.os == 'Windows' && '.exe' || '' }} ./cmd/webhook
+
+      - name: Test agent
+        run: go test -tags agent ./...
+
+      - name: Vet agent
+        run: go vet -tags agent ./...
+
       - name: Test installers
         if: matrix.go-version == 'stable'
         run: python scripts/test-installers.py

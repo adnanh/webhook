@@ -39,6 +39,10 @@ func writeMainHelp() {
 func writeFlagHelp(flags *flag.FlagSet) {
 	output := flags.Output()
 	flags.VisitAll(func(option *flag.Flag) {
+		if flags == flag.CommandLine && validateBuildConfigFields(map[string]interface{}{option.Name: nil}) != nil {
+			return
+		}
+
 		name, usage := flag.UnquoteUsage(option)
 		switch name {
 		case "string":

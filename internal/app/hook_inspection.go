@@ -10,18 +10,20 @@ import (
 	"strings"
 
 	"github.com/ghodss/yaml"
+	"github.com/xtulnx/webhook/internal/buildinfo"
 	"github.com/xtulnx/webhook/internal/hook"
 )
 
 // Management commands load their own configuration and never initialize the server.
 type localHookOptions struct {
-	Config    string
-	File      string
-	Directory string
-	Template  bool
-	JSON      bool
-	Secrets   bool
-	ID        string
+	Config     string
+	File       string
+	Directory  string
+	Template   bool
+	JSON       bool
+	Secrets    bool
+	ID         string
+	TargetType string
 }
 
 type localHookFile struct {
@@ -32,6 +34,9 @@ type localHookFile struct {
 // Migration inspection uses the target's configuration capabilities, independent
 // of the updater's build. It validates files without starting runtime services.
 func readLocalHookSources(o localHookOptions, enforceBuild bool) ([]localHookFile, error) {
+	if enforceBuild {
+		o.TargetType = buildinfo.BinaryType
+	}
 	base, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -109,6 +114,15 @@ func readLocalHookSources(o localHookOptions, enforceBuild bool) ([]localHookFil
 		if err != nil {
 			return nil, err
 		}
+		if enforceBuild && o.TargetType == buildinfo.TypeAgent {
+			nc, err := inspectAgentGlobalConfig(cfg, o.Config)
+			if err != nil {
+				return nil, errors.New("Agent 组网配置校验失败，请检查角色、字段与凭据")
+			}
+			if err := validateAgentHookFields(cfg, nc.usesLocalHooks); err != nil {
+				return nil, err
+			}
+		}
 		if v, ok := cfg["template"]; ok {
 			b, ok := v.(bool)
 			if !ok {
@@ -128,7 +142,7 @@ func readLocalHookSources(o localHookOptions, enforceBuild bool) ([]localHookFil
 				if e != nil {
 					return nil, errors.New("无效的内联组网配置")
 				}
-				nc, err = inspectRoleConfig(raw, filepath.Dir(o.Config))
+				nc, err = inspectTargetRoleConfig(raw, filepath.Dir(o.Config), o.TargetType)
 			} else if hasExternal {
 				name, ok := external.(string)
 				if !ok || name == "" {
@@ -137,7 +151,7 @@ func readLocalHookSources(o localHookOptions, enforceBuild bool) ([]localHookFil
 				if !filepath.IsAbs(name) {
 					name = filepath.Join(filepath.Dir(o.Config), name)
 				}
-				nc, err = inspectRoleConfigFile(name)
+				nc, err = inspectTargetRoleConfigFile(name, o.TargetType)
 			}
 			if err != nil {
 				return nil, errors.New("组网配置校验失败，请检查来源、字段与凭据")

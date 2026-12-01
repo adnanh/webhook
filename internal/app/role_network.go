@@ -1,4 +1,4 @@
-//go:build !webhook && !hub
+//go:build !webhook && !hub && !agent
 
 package app
 
@@ -6,9 +6,7 @@ import (
 	"context"
 	"flag"
 	"log"
-	"net"
 	"net/http"
-	"strings"
 
 	"github.com/xtulnx/webhook/internal/network"
 )
@@ -100,7 +98,10 @@ func (r *networkServiceRole) runAgent(stopContext context.Context, server *http.
 	if r.config.Agent.WithWebhook {
 		provider = networkHookInventory
 	}
-	options := network.AgentOptions{Version: version, Hooks: provider, Downstream: r.hub}
+	options := network.AgentOptions{Version: version, Hooks: provider}
+	if r.hub != nil {
+		options.Downstream = r.hub
+	}
 	if r.config.Agent.WithWebhook {
 		options.WebhookHandler = networkWebhookHandler(server.Handler)
 	}
@@ -125,27 +126,4 @@ func (r *networkServiceRole) close() {
 	if r.hub != nil {
 		r.hub.Close()
 	}
-}
-
-func networkWebhookHandler(handler http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		finish, err := serviceExecutions.begin()
-		if err != nil {
-			http.Error(w, "Service is stopping.", http.StatusServiceUnavailable)
-			return
-		}
-		defer finish()
-		prefix := makeBaseURL(hooksURLPrefix) + "/"
-		if !strings.HasPrefix(req.URL.Path, prefix) || !network.ValidHookID(strings.TrimPrefix(req.URL.Path, prefix)) {
-			http.NotFound(w, req)
-			return
-		}
-		clientIP := net.ParseIP(req.Header.Get(network.ClientIPHeader))
-		if clientIP == nil {
-			http.Error(w, "invalid network client IP", http.StatusForbidden)
-			return
-		}
-		req = req.WithContext(context.WithValue(req.Context(), networkClientIPKey{}, clientIP.String()))
-		handler.ServeHTTP(w, req)
-	})
 }

@@ -42,7 +42,7 @@ func validateUpdateMigration(config, directory, kind string) error {
 		if e != nil {
 			return errors.New("迁移组网配置解析失败")
 		}
-		nc, err = inspectRoleConfig(data, filepath.Dir(config))
+		nc, err = inspectTargetRoleConfig(data, filepath.Dir(config), kind)
 	} else if hasExternal {
 		path, ok := external.(string)
 		if !ok || path == "" {
@@ -51,12 +51,12 @@ func validateUpdateMigration(config, directory, kind string) error {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(filepath.Dir(config), path)
 		}
-		nc, err = inspectRoleConfigFile(path)
+		nc, err = inspectTargetRoleConfigFile(path, kind)
 	}
 	if err != nil {
 		return errors.New("迁移组网配置无效，请检查角色和凭据")
 	}
-	_, err = readLocalHookSources(localHookOptions{Config: config, Directory: directory}, false)
+	_, err = readLocalHookSources(localHookOptions{Config: config, Directory: directory, TargetType: kind}, false)
 	if err != nil {
 		return err
 	}
@@ -73,8 +73,14 @@ func validateUpdateMigration(config, directory, kind string) error {
 			return errors.New("hub 构建需要纯 hub 配置且不能加载本地 Hook 来源")
 		}
 	case "agent":
+		if err := validateAgentConfigFields(cfg); err != nil {
+			return err
+		}
 		if nc == nil || nc.mode != "agent" {
 			return errors.New("agent 构建需要 agent 配置，不能包含 Hub 或 both 模式")
+		}
+		if err := validateAgentHookFields(cfg, nc.usesLocalHooks); err != nil {
+			return err
 		}
 		if !nc.usesLocalHooks && (hasMigrationHooks(cfg) || cfg["admin"] == true) {
 			return errors.New("未启用本地 Webhook 的 agent 不能加载 Hook 来源或启用 Admin")

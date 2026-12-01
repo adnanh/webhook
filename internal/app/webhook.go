@@ -93,6 +93,13 @@ func Main(buildVersion, manifestPublicKey string) {
 	}
 
 	flag.Parse()
+	explicitFields := map[string]interface{}{}
+	flag.Visit(func(f *flag.Flag) { explicitFields[f.Name] = nil })
+	if err := validateBuildConfigFields(explicitFields); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+
 	if *displayBuildInfo {
 		if *justDisplayVersion || *justListCiphers {
 			fmt.Fprintln(os.Stderr, "build-info 不能与 version 或 list-cipher-suites 同时使用")

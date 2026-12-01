@@ -5,7 +5,7 @@ INSTALL_DIR ?= /usr/local/bin
 BINARY_NAME ?= webhook
 TYPE ?= full
 BUILD_DIR = $(if $(filter full,$(TYPE)),build,build/types/$(TYPE))
-TYPE_FLAGS = $(if $(filter webhook hub,$(TYPE)),-tags $(TYPE))
+TYPE_FLAGS = $(if $(filter webhook hub agent,$(TYPE)),-tags $(TYPE))
 COMMAND := ./cmd/webhook
 LDFLAGS ?=
 VERSION ?=
@@ -21,12 +21,12 @@ help: ## 显示可用命令
 all: build test ## 构建并测试
 
 check-type:
-	@case "$(TYPE)" in full|webhook|hub) ;; *) echo "当前支持 TYPE=full、webhook 或 hub，agent 待实施"; exit 2 ;; esac
+	@case "$(TYPE)" in full|webhook|hub|agent) ;; *) echo "当前支持 TYPE=full、webhook、hub 或 agent"; exit 2 ;; esac
 
 check-release-type:
-	@test "$(TYPE)" = full || { echo "当前发行矩阵仅支持 full；其他类型使用 make build TYPE=webhook 或 TYPE=hub 本机构建"; exit 2; }
+	@test "$(TYPE)" = full || { echo "当前发行矩阵仅支持 full；其他类型使用 make build TYPE=对应类型 本机构建"; exit 2; }
 
-build: check-type ## 构建 full（默认）、webhook 或 hub；裁剪版输出到 build/types/
+build: check-type ## 构建 full（默认）、webhook、hub 或 agent；裁剪版输出到 build/types/
 	@mkdir -p "$(BUILD_DIR)"
 	$(GO) build $(TYPE_FLAGS) -trimpath -ldflags="$(VERSION_FLAGS) $(LDFLAGS)" -o "$(BUILD_DIR)/$(BINARY_NAME)$(if $(filter windows,$(shell $(GO) env GOOS)),.exe,)" $(COMMAND)
 
@@ -38,10 +38,10 @@ install: build ## 安装到 INSTALL_DIR（保留 BINARY_NAME 自定义）
 	install -d "$(INSTALL_DIR)"
 	install -m 0755 "$(BUILD_DIR)/$(BINARY_NAME)$(if $(filter windows,$(shell $(GO) env GOOS)),.exe,)" "$(INSTALL_DIR)/$(BINARY_NAME)$(if $(filter windows,$(shell $(GO) env GOOS)),.exe,)"
 
-test: check-type ## 执行完整测试；支持 TYPE=webhook/hub
+test: check-type ## 执行完整测试；支持 TYPE=webhook/hub/agent
 	$(GO) test $(TYPE_FLAGS) ./...
 
-vet: check-type ## 执行 Go 静态检查；支持 TYPE=webhook/hub
+vet: check-type ## 执行 Go 静态检查；支持 TYPE=webhook/hub/agent
 	$(GO) vet $(TYPE_FLAGS) ./...
 
 deps: ## 下载 go.mod 锁定的依赖（不升级版本）

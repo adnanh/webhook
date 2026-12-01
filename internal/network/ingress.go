@@ -1,3 +1,5 @@
+//go:build !agent
+
 package network
 
 import (
@@ -15,9 +17,6 @@ import (
 
 	"github.com/gorilla/websocket"
 )
-
-const ClientIPHeader = "X-Webhook-Network-Client-IP"
-const OriginalURIHeader = "X-Webhook-Network-Original-URI"
 
 type RequestOrigin struct {
 	ClientIP string
@@ -334,13 +333,3 @@ func (h *Hub) HooksForNode(id string) []HookInfo {
 }
 
 // Connection-nominated fields and hop-by-hop metadata belong to one HTTP hop.
-func removeHopHeaders(header http.Header) {
-	for _, value := range header.Values("Connection") {
-		for _, name := range strings.Split(value, ",") {
-			header.Del(strings.TrimSpace(name))
-		}
-	}
-	for _, name := range []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"} {
-		header.Del(name)
-	}
-}

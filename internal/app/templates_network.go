@@ -1,4 +1,4 @@
-//go:build !webhook && !hub
+//go:build !webhook && !hub && !agent
 
 package app
 
@@ -6,6 +6,8 @@ import "embed"
 
 //go:embed configtemplates/*.yaml
 var configurationTemplates embed.FS
+
+const defaultConfigProfile = "global"
 
 const configProfiles = "global|hub|agent|both"
 

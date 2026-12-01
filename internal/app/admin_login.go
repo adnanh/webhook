@@ -1,3 +1,5 @@
+//go:build !agent
+
 package app
 
 import (

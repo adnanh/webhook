@@ -1,0 +1,10 @@
+# Agent 公共配置：主动连接 Hub，不开放本地业务或 Admin HTTP 监听。
+hooks: ["./hooks.yaml"]
+runtime-dir: "./.runtime"
+verbose: false
+nopanic: true # 初始 Hook 集合可为空，不执行任何业务命令。
+shutdown-timeout: 30s
+command-output-limit: 1048576
+# command-timeout: 30s
+# max-total-concurrency: 2
+# hotreload: true

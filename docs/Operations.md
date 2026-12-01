@@ -52,7 +52,7 @@ WEBHOOK_VERSION=v1.0.0 WEBHOOK_INSTALL_DIR="$HOME/.local/bin" sh install.sh
 
 脚本先识别已有程序的身份并保持构建类型，再将 latest 解析为固定 tag，再下载对应归档及 checksums.txt，强制核验 SHA256，运行新程序确认类型、平台和版本，最后替换目标。下载、校验、解压或版本检查失败时保留原文件。Unix 使用同目录临时文件和重命名，可替换正在运行的二进制；Windows 更新前需停止占用 webhook.exe 的服务或进程。
 
-当前发行产物仍只有 full；源码已支持 full、纯 webhook 与 hub 三种真实构建，agent 构建及完整发行矩阵尚待实施。其他类型的选择与保持此前已用模拟制品测试。已有安装不允许通过脚本直接变更类型；跨类型请使用下文带迁移配置检查的 `update apply --type ... --force-type-change`。脚本拒绝身份未知的已有文件及符号链接目标，并与内置更新器共用 `<目标>.update.lock`。Windows PowerShell 5.1 和 PowerShell 7 的离线安装测试已通过，覆盖身份、类型保持、旧版兼容、目标锁及文件占用失败后的恢复；测试中的用户 PATH 写入已隔离为内存状态，不修改注册表。该安装验收不代表四种真实制品的升级验收，也不代表生产服务已完成实机验收。
+当前发行产物仍只有 full；源码已支持 full、webhook、hub、agent 四种真实构建，完整发行矩阵尚待实施。其他类型的选择与保持此前已用模拟制品测试。已有安装不允许通过脚本直接变更类型；跨类型请使用下文带迁移配置检查的 `update apply --type ... --force-type-change`。脚本拒绝身份未知的已有文件及符号链接目标，并与内置更新器共用 `<目标>.update.lock`。Windows PowerShell 5.1 和 PowerShell 7 的离线安装测试已通过，覆盖身份、类型保持、旧版兼容、目标锁及文件占用失败后的恢复；测试中的用户 PATH 写入已隔离为内存状态，不修改注册表。该安装验收不代表四种真实制品的升级验收，也不代表生产服务已完成实机验收。
 
 安装脚本只替换指定目录下的程序，不修改服务配置，也不自动重启服务。更新已有安装时，`WEBHOOK_INSTALL_DIR` / `-InstallDir` 应指向原安装目录；安装后手动重启服务。需要更新状态和回滚记录时，使用下文内置 `webhook update` 命令。
 
@@ -65,9 +65,9 @@ webhook -build-info
 webhook -version
 ```
 
-`-build-info`（也接受 `--build-info`）输出单个 JSON 对象，然后退出，不加载 Hook、不监听端口、不创建 PID 或运行控制资源。JSON 字段为：`schemaVersion`（当前 1）、`product`（webhook）、`version`、`binaryType`（full、webhook 或 hub，取决于构建）、`os`、`arch` 和 `repository`。查询在服务参数校验前执行，但显式提供的总配置仍须可读取和解析；更新器应单独调用该参数。它不能与 `-version` 或 `-list-cipher-suites` 同时使用。
+`-build-info`（也接受 `--build-info`）输出单个 JSON 对象，然后退出，不加载 Hook、不监听端口、不创建 PID 或运行控制资源。JSON 字段为：`schemaVersion`（当前 1）、`product`（webhook）、`version`、`binaryType`（full、webhook、hub 或 agent，取决于构建）、`os`、`arch` 和 `repository`。查询在服务参数校验前执行，但显式提供的总配置仍须可读取和解析；更新器应单独调用该参数。它不能与 `-version` 或 `-list-cipher-suites` 同时使用。
 
-两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。默认构建身份为 full；使用 `-tags webhook` 或 `make build TYPE=webhook` 生成实际裁剪的 webhook 构建，身份为 webhook。类型由编译选择，不提供修改类型的运行参数。hub 使用 `-tags hub` 或 `make build TYPE=hub`；agent 的真实构建仍待实施。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询、类型化清单和显式类型变更协议；安装脚本也已接入类型选择与保持；四种构建尚未全部完成，当前发行产物只有 full。
+两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。默认构建身份为 full；使用 `-tags webhook` 或 `make build TYPE=webhook` 生成实际裁剪的 webhook 构建，身份为 webhook。类型由编译选择，不提供修改类型的运行参数。hub 使用 `-tags hub` 或 `make build TYPE=hub`；agent 使用 `-tags agent` 或 `make build TYPE=agent`。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询、类型化清单和显式类型变更协议；安装脚本也已接入类型选择与保持；四种构建尚未全部完成，当前发行产物只有 full。
 
 ## 历史版本迁移
 
@@ -215,7 +215,7 @@ make vet TYPE=webhook
 
 纯 webhook 不注册 `-network-config`；总配置和本地 Hook 管理命令拒绝 `network` / `network-config` 字段，`agent` 命令和组网模板明确报错。帮助、模板目录及嵌入的参考配置随构建裁剪，Admin 不注册节点管理接口，组网传输和分享路径返回 404。`config init` 仅支持 global，模板保留 global、hook、hooks、context、admin、tls。现有 full 的配置、路由和组网能力保持兼容。
 
-当前 `make release` 仍只生成 full，传入其他 TYPE 会拒绝执行；agent 的真实构建、四类型发行矩阵及真实制品升级/切换/回滚整体验收尚未完成。macOS 的运行验证与 Linux/Windows 交叉编译分别记录，不将交叉编译称为目标平台实机验收。
+当前 `make release` 仍只生成 full，传入其他 TYPE 会拒绝执行；四类型发行矩阵及真实制品升级/切换/回滚整体验收尚未完成。macOS 的运行验证与 Linux/Windows 交叉编译分别记录，不将交叉编译称为目标平台实机验收。
 
 ### hub 源码构建
 
@@ -231,11 +231,27 @@ hub 构建只装配 Hub，必须提供纯 hub 的内联 `network` 或独立 `-ne
 
 本构建不注册本地 Hook、执行参数及 `runtime-dir`，总配置出现这些字段即拒绝，包括空列表或 false；`hooks`、`agent` 命令及 agent/both/hook/context 模板均拒绝。模板目录提供 global、hub、network-hub、admin、tls；`config init` 默认且仅支持 hub，不生成 Hook 文件。启动前须填写节点凭据与公开路由。Hub Admin 使用独立页面，只提供登录、状态、节点清单和更新检查，不提供本地 Hook 读取或写入 API。Admin 默认关闭，启用仍须配置独立密钥。
 
-hub 的受管 systemd 启动参数不追加本地 Hook 控制用的 `-runtime-dir`；服务管理策略在临时目录及模拟后端验证，未完成真实 Linux/systemd 验收。当前发行流程仍只生成 full；agent 构建及四种真实制品的升级、切换和回滚整体验收待完成。
+hub 的受管 systemd 启动参数不追加本地 Hook 控制用的 `-runtime-dir`；服务管理策略在临时目录及模拟后端验证，未完成真实 Linux/systemd 验收。当前发行流程仍只生成 full；四种真实制品的升级、切换和回滚整体验收待完成。
+
+### agent 源码构建
+
+```sh
+make build TYPE=agent VERSION=1.0.0-dev
+./build/types/agent/webhook -build-info
+make test TYPE=agent
+make vet TYPE=agent
+./build/types/agent/webhook config init --dir ./agent-config
+```
+
+专用 agent 必须使用纯 agent 组网配置，主动连接 Hub 执行本地预配置 Hook。省略 `with_webhook` 时默认为 true，省略 `webhook_only_via_hub` 时跟随 `with_webhook`；full 的历史默认值保持不变。专用 agent 的业务 Hook 仅通过 Hub 进入，不接受 `webhook_only_via_hub: false` 与本地业务监听组合；这种组合部署继续使用 full。启动前填写 Hub 地址、节点凭据，并配置本地 Hook。
+
+本构建实际排除 Hub 服务端、节点管理路由、级联 Hub 装配，以及 HTTP Admin 认证、API 和前端。业务监听与 Admin 参数、配置均明确拒绝，包括 false；仅提供 global、agent、network-agent、hook、hooks、context 模板，初始化默认且仅支持 agent。Hook CLI、命令限制、有界退出、文件监视及私有 `runtime-dir` 控制端点继续可用，管理操作不增加公网 HTTP 入口。CA、WSS 和显式 `allow_insecure_ws` 仍在组网配置中设置；不通过本机 HTTPS 监听参数控制上游连接。
+
+普通 TCP/UDP 转发及临时分享仍须显式配置或调用 `agent` CLI，沿用既有授权和容量限制。纯转发用途可设置 `with_webhook: false`；此时不得配置 Hook 来源、执行、热加载或私有 Hook 控制字段，不能以空值或 false 静默忽略。四种真实构建已可从源码生成；完整发行矩阵和四制品升级、切换、回滚验收仍另行推进。
 
 ### 显式切换构建类型
 
-以下协议已接入更新器，实际切换还需要对应类型的真实构建；当前发行版本仍只有 full。
+以下协议已接入更新器，四种源码构建已可生成；当前发行版本仍只有 full，四制品整体切换验收尚未完成。
 
 ```sh
 webhook update check --target /usr/local/bin/webhook --type hub

@@ -1,3 +1,5 @@
+//go:build !agent
+
 package network
 
 import (
@@ -6,15 +8,6 @@ import (
 	"time"
 	"unicode"
 )
-
-// AgentInfo is self-reported by an authenticated node, not an attestation.
-type AgentInfo struct {
-	Version   string     `json:"version"`
-	OS        string     `json:"os"`
-	Arch      string     `json:"arch"`
-	Temporary bool       `json:"temporary"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-}
 
 type NodeStatus struct {
 	ID     string `json:"id"`

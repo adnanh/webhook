@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ghodss/yaml"
+	"github.com/xtulnx/webhook/internal/buildinfo"
 )
 
 func runConfigCommand(args []string, stdout, stderr io.Writer) int {
@@ -33,11 +34,7 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	setCommandHelp(fs, "在新目录或空目录生成最小配置；拒绝覆盖已有文件。")
 	target := fs.String("dir", "", "目标目录（必填）")
-	defaultProfile := "global"
-	if !supportsLocalHooks {
-		defaultProfile = "hub"
-	}
-	profile := fs.String("profile", defaultProfile, "场景："+configProfiles)
+	profile := fs.String("profile", defaultConfigProfile, "场景："+configProfiles)
 	format := fs.String("format", "yaml", "格式：yaml（带注释）或 json（无注释）")
 	dry := fs.Bool("dry-run", false, "只预览，不创建目录或文件")
 	_ = fs.Bool("json", false, "输出 JSON")
@@ -116,6 +113,9 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 		artifacts["README.txt"] = []byte("Hub 配置：启动前填写节点凭据及公开路由。\n启动：webhook --config " + configName + "\n")
 		files = []string{configName, "README.txt"}
 		writeOrder = files
+	}
+	if buildinfo.BinaryType == buildinfo.TypeAgent {
+		artifacts["README.txt"] = []byte("Agent 配置：填写 Hub 地址、节点身份及凭据，再添加本地预配置 Hook。\n启动：webhook --config " + configName + "\n不开放本地业务或 Admin HTTP；本地管理使用 hooks CLI 和私有 runtime-dir。\n")
 	}
 	result := map[string]interface{}{"directory": dir, "profile": *profile, "format": *format, "dryRun": *dry, "created": !*dry, "files": files, "configuration": string(configuration)}
 	if *dry {
