@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/xtulnx/webhook/internal/network"
 	yaml "gopkg.in/yaml.v2"
 )
 
@@ -35,7 +34,7 @@ func validateUpdateMigration(config, directory, kind string) error {
 	if err := validateMigrationFlags(cfg); err != nil {
 		return err
 	}
-	var nc *network.Config
+	var nc *roleConfigInspection
 	embedded, hasEmbedded := cfg["network"]
 	external, hasExternal := cfg["network-config"]
 	if hasEmbedded && hasExternal {
@@ -46,7 +45,7 @@ func validateUpdateMigration(config, directory, kind string) error {
 		if e != nil {
 			return errors.New("迁移组网配置解析失败")
 		}
-		nc, err = network.ParseConfig(data, filepath.Dir(config))
+		nc, err = inspectRoleConfig(data, filepath.Dir(config))
 	} else if hasExternal {
 		path, ok := external.(string)
 		if !ok || path == "" {
@@ -55,7 +54,7 @@ func validateUpdateMigration(config, directory, kind string) error {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(filepath.Dir(config), path)
 		}
-		nc, err = network.LoadConfig(path)
+		nc, err = inspectRoleConfigFile(path)
 	}
 	if err != nil {
 		return errors.New("迁移组网配置无效，请检查角色和凭据")
@@ -70,14 +69,14 @@ func validateUpdateMigration(config, directory, kind string) error {
 			return errors.New("纯 webhook 构建不支持组网配置")
 		}
 	case "hub":
-		if nc == nil || nc.Mode != "hub" || hasMigrationHooks(cfg) {
+		if nc == nil || nc.mode != "hub" || hasMigrationHooks(cfg) {
 			return errors.New("hub 构建需要纯 hub 配置且不能加载本地 Hook 来源")
 		}
 	case "agent":
-		if nc == nil || nc.Mode != "agent" {
+		if nc == nil || nc.mode != "agent" {
 			return errors.New("agent 构建需要 agent 配置，不能包含 Hub 或 both 模式")
 		}
-		if !nc.Agent.WithWebhook && (hasMigrationHooks(cfg) || cfg["admin"] == true) {
+		if !nc.usesLocalHooks && (hasMigrationHooks(cfg) || cfg["admin"] == true) {
 			return errors.New("未启用本地 Webhook 的 agent 不能加载 Hook 来源或启用 Admin")
 		}
 	case "full":

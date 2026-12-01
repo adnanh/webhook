@@ -13,7 +13,6 @@ import (
 
 	"github.com/ghodss/yaml"
 	"github.com/xtulnx/webhook/internal/hook"
-	"github.com/xtulnx/webhook/internal/network"
 )
 
 // Management commands load their own configuration and never initialize the server.
@@ -241,7 +240,7 @@ func readLocalHooks(o localHookOptions) ([]localHookFile, error) {
 			template = template || b
 		}
 		if len(paths) == 0 && len(dirs) == 0 {
-			var nc *network.Config
+			var nc *roleConfigInspection
 			embedded, hasEmbedded := cfg["network"]
 			external, hasExternal := cfg["network-config"]
 			if hasEmbedded && hasExternal {
@@ -252,7 +251,7 @@ func readLocalHooks(o localHookOptions) ([]localHookFile, error) {
 				if e != nil {
 					return nil, errors.New("无效的内联组网配置")
 				}
-				nc, err = network.ParseConfig(raw, filepath.Dir(o.Config))
+				nc, err = inspectRoleConfig(raw, filepath.Dir(o.Config))
 			} else if hasExternal {
 				name, ok := external.(string)
 				if !ok || name == "" {
@@ -261,12 +260,12 @@ func readLocalHooks(o localHookOptions) ([]localHookFile, error) {
 				if !filepath.IsAbs(name) {
 					name = filepath.Join(filepath.Dir(o.Config), name)
 				}
-				nc, err = network.LoadConfig(name)
+				nc, err = inspectRoleConfigFile(name)
 			}
 			if err != nil {
 				return nil, errors.New("组网配置校验失败，请检查来源、字段与凭据")
 			}
-			if nc != nil && (nc.Agent == nil || !nc.Agent.WithWebhook) {
+			if nc != nil && !nc.usesLocalHooks {
 				return []localHookFile{}, nil
 			}
 		}

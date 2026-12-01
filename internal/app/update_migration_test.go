@@ -23,6 +23,7 @@ func TestUpdateMigrationConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("WEBHOOK_MIGRATION_TEST_TOKEN", "migration-fixture-token-0123456789")
+	t.Setenv("WEBHOOK_MIGRATION_MISSING_TOKEN", "")
 	hub := "network:\n  mode: hub\n  hub:\n    nodes:\n      - id: node\n        token_env: WEBHOOK_MIGRATION_TEST_TOKEN\n        services: [webhook]\n"
 	agent := "network:\n  mode: agent\n  agent:\n    server: ws://127.0.0.1:9000\n    id: node\n    token_env: WEBHOOK_MIGRATION_TEST_TOKEN\n"
 	write("network.yaml", strings.TrimPrefix(hub, "network:\n"))
@@ -34,6 +35,9 @@ func TestUpdateMigrationConfiguration(t *testing.T) {
 		{"hub", "hub", hub, true},
 		{"external-hub", "hub", "network-config: network.yaml\n", true},
 		{"agent", "agent", agent, true},
+		{"agent-webhook", "agent", agent + "    with_webhook: true\nhooks: hooks.json\n", true},
+		{"agent-only-via-hub", "agent", agent + "    with_webhook: true\n    webhook_only_via_hub: true\nhooks: hooks.json\n", true},
+		{"agent-missing-token", "agent", strings.ReplaceAll(agent, "WEBHOOK_MIGRATION_TEST_TOKEN", "WEBHOOK_MIGRATION_MISSING_TOKEN"), false},
 		{"full", "full", hub, true},
 		{"webhook-network", "webhook", hub, false},
 		{"hub-local-hooks", "hub", hub + "hooks: hooks.json\n", false},
