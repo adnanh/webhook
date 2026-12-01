@@ -233,7 +233,7 @@ func (a *Agent) openWebSocket(ctx context.Context, path, role, destination, sess
 	if session != "" {
 		head.Set(sessionHeader, session)
 	}
-	key := sha256.Sum256([]byte(a.cfg.token))
+	key := a.cfg.AuthenticationKey()
 	head.Set("Authorization", "Network-HMAC "+connectionProof(key, "webhook-network-agent-proof-v1", nonce, a.cfg.ID, path, role, destination, session))
 	conn, response, err := a.dialer.DialContext(ctx, a.cfg.Server+path, head)
 	if response != nil && response.Body != nil {

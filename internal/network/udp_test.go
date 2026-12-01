@@ -40,9 +40,7 @@ func TestUDPForward(t *testing.T) {
 		{ID: "a", Token: tokenA, Allow: []string{"b/dns"}},
 		{ID: "b", Token: tokenB, Services: []string{"dns", "private"}},
 	}}
-	if err := validateHub(hubCfg, "."); err != nil {
-		t.Fatal(err)
-	}
+	hubCfg = validatedHubConfig(t, hubCfg)
 	hub := NewHub(hubCfg)
 	server := httptest.NewServer(hub)
 	defer server.Close()

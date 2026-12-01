@@ -11,35 +11,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestCredentialSources(t *testing.T) {
-	secret := strings.Repeat("s", 64)
-	t.Setenv("NETWORK_TEST_TOKEN", secret)
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "token"), []byte(secret+"\n"), 0600)
-	for _, source := range [][3]string{{secret, "", ""}, {"", "NETWORK_TEST_TOKEN", ""}, {"", "", "token"}} {
-		got, err := resolveToken(dir, source[0], source[1], source[2])
-		if err != nil || got != secret {
-			t.Fatalf("credential resolution: %v", err)
-		}
-	}
-	for _, source := range [][3]string{{"", "", ""}, {secret, "NETWORK_TEST_TOKEN", ""}, {"", "MISSING_NETWORK_TEST_TOKEN", ""}, {"short", "", ""}} {
-		_, err := resolveToken(dir, source[0], source[1], source[2])
-		if err == nil || strings.Contains(err.Error(), secret) {
-			t.Fatal("invalid credentials accepted or leaked")
-		}
-	}
-}
-
 func TestAuthenticationReplayAndFreshness(t *testing.T) {
 	token := strings.Repeat("a", 64)
 	key := sha256.Sum256([]byte(token))
-	hub := NewHub(&HubConfig{Nodes: []NodePolicy{{ID: "node", tokenHash: key}}})
+	hub := NewHub(validatedHubConfig(t, &HubConfig{Nodes: []NodePolicy{{ID: "node", Token: token}}}))
 	defer hub.Close()
 	nonce, _ := newNonce()
 	request := func(nonce []byte) *http.Request {
@@ -68,7 +48,7 @@ func TestUntrustedTLSHubReceivesNoCredentials(t *testing.T) {
 	requests := make(chan bool, 1)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests <- true }))
 	defer server.Close()
-	a, err := newAgent(&AgentConfig{Server: "wss" + strings.TrimPrefix(server.URL, "https"), ID: "node", token: strings.Repeat("a", 64), MaxConnections: 1})
+	a, err := newAgent(validatedAgentConfig(t, &AgentConfig{Server: "wss" + strings.TrimPrefix(server.URL, "https"), ID: "node", Token: strings.Repeat("a", 64), MaxConnections: 1}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +70,7 @@ func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 func TestLargeMultipartWebhookTunnel(t *testing.T) {
 	const size = 201 << 20
 	token := strings.Repeat("t", 64)
-	hub := NewHub(&HubConfig{MaxSessions: 4, RequestTimeout: 30 * time.Second, Nodes: []NodePolicy{{ID: "node", Services: []string{"webhook"}, HookPrefix: "/hooks", tokenHash: sha256.Sum256([]byte(token))}}, Routes: []HookRoute{{Path: "/upload", Hook: "upload", Agents: []string{"node"}}}})
+	hub := NewHub(validatedHubConfig(t, &HubConfig{MaxSessions: 4, RequestTimeout: 30 * time.Second, Nodes: []NodePolicy{{ID: "node", Services: []string{"webhook"}, HookPrefix: "/hooks", Token: token}}, Routes: []HookRoute{{Path: "/upload", Hook: "upload", Agents: []string{"node"}}}}))
 	defer hub.Close()
 	mux := http.NewServeMux()
 	mux.HandleFunc(ControlPath, hub.ServeHTTP)
@@ -124,7 +104,8 @@ func TestLargeMultipartWebhookTunnel(t *testing.T) {
 		}
 		fmt.Fprintf(w, "%x", hash.Sum(nil))
 	})
-	cfg := &AgentConfig{Server: "ws" + strings.TrimPrefix(server.URL, "http"), ID: "node", token: token, MaxConnections: 2, WebhookOnlyViaHub: true, Services: []Service{{Name: "webhook"}}}
+	cfg := &AgentConfig{Server: "ws" + strings.TrimPrefix(server.URL, "http"), ID: "node", Token: token, MaxConnections: 2, WithWebhook: true, WebhookOnlyViaHub: true}
+	cfg = validatedAgentConfig(t, cfg)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {

@@ -123,16 +123,13 @@ func (h *Hub) ServeHook(w http.ResponseWriter, r *http.Request, origin RequestOr
 		return
 	}
 	ip := net.ParseIP(origin.ClientIP)
-	if ip == nil || (len(route.allowNets) != 0 && !includesIP(route.allowNets, ip)) || includesIP(route.denyNets, ip) {
+	if !route.AllowsIP(ip) {
 		http.Error(w, "access denied", http.StatusForbidden)
 		return
 	}
 	var eligible []string
 	online, methodDenied, ipDenied := false, false, false
-	targets := route.targets
-	if targets == nil {
-		targets = route.Agents
-	}
+	targets := route.TargetNodes()
 	h.mu.Lock()
 	for _, id := range targets {
 		control := h.controls[id]

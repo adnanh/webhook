@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-const SharePath = "/__webhook_network/v1/share/"
 const ShareDownloadHeader = "X-Webhook-Share-Download"
 const ShareIndexHeader = "X-Webhook-Share-Index"
 const ShareIndexCSP = "sandbox allow-downloads; default-src 'none'; base-uri 'none'; form-action 'none'"

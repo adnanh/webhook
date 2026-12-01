@@ -220,7 +220,7 @@ agent:
 
 func TestHubRejectsMissingOrMalformedNonce(t *testing.T) {
 	token := strings.Repeat("s", 64)
-	hub := NewHub(&HubConfig{MaxSessions: 1, Nodes: []NodePolicy{{ID: "node", tokenHash: sha256.Sum256([]byte(token))}}})
+	hub := NewHub(validatedHubConfig(t, &HubConfig{MaxSessions: 1, Nodes: []NodePolicy{{ID: "node", Token: token}}}))
 	defer hub.Close()
 	server := httptest.NewServer(hub)
 	defer server.Close()
@@ -242,7 +242,7 @@ func TestHubRejectsMissingOrMalformedNonce(t *testing.T) {
 
 func TestHubRejectsProofForAnotherRequest(t *testing.T) {
 	token := strings.Repeat("s", 64)
-	hub := NewHub(&HubConfig{MaxSessions: 1, Nodes: []NodePolicy{{ID: "node", tokenHash: sha256.Sum256([]byte(token))}}})
+	hub := NewHub(validatedHubConfig(t, &HubConfig{MaxSessions: 1, Nodes: []NodePolicy{{ID: "node", Token: token}}}))
 	defer hub.Close()
 	server := httptest.NewServer(hub)
 	defer server.Close()
@@ -278,10 +278,10 @@ func TestAgentRejectsHubWithoutTokenProof(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			agent, err := newAgent(&AgentConfig{
+			agent, err := newAgent(validatedAgentConfig(t, &AgentConfig{
 				Server: "ws" + strings.TrimPrefix(server.URL, "http"),
-				ID:     "node", token: strings.Repeat("s", 64), MaxConnections: 1,
-			})
+				ID:     "node", Token: strings.Repeat("s", 64), MaxConnections: 1,
+			}))
 			if err != nil {
 				t.Fatal(err)
 			}

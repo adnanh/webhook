@@ -2,7 +2,6 @@ package network
 
 import (
 	"context"
-	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,11 +11,12 @@ import (
 
 func TestNodeStatusLifecycle(t *testing.T) {
 	token := strings.Repeat("t", 64)
-	hub := NewHub(&HubConfig{MaxSessions: 4, Nodes: []NodePolicy{{ID: "temp", tokenHash: sha256.Sum256([]byte(token)), Services: []string{"files"}}, {ID: "unused"}}})
+	hub := NewHub(validatedHubConfig(t, &HubConfig{MaxSessions: 4, Nodes: []NodePolicy{{ID: "temp", Token: token, Services: []string{"files"}}, {ID: "unused", Token: token}}}))
 	defer hub.Close()
 	server := httptest.NewServer(hub)
 	defer server.Close()
-	cfg := &AgentConfig{Server: "ws" + strings.TrimPrefix(server.URL, "http"), ID: "temp", token: token, MaxConnections: 4, Services: []Service{{Name: "files", InProcess: true}}}
+	cfg := &AgentConfig{Server: "ws" + strings.TrimPrefix(server.URL, "http"), ID: "temp", Token: token, MaxConnections: 4, Services: []Service{{Name: "files", InProcess: true}}}
+	cfg = validatedAgentConfig(t, cfg)
 	expiry := time.Now().Add(time.Hour).UTC()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

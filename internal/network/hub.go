@@ -217,7 +217,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proof := http.Header{}
-	proof.Set(proofHeader, requestProof(h.nodes[node].tokenHash, "webhook-network-hub-proof-v1", nonce, r))
+	proof.Set(proofHeader, requestProof(h.nodes[node].AuthenticationKey(), "webhook-network-hub-proof-v1", nonce, r))
 	switch r.URL.Path {
 	case h.controlPath:
 		h.handleControl(w, r, node, proof)
@@ -247,7 +247,7 @@ func (h *Hub) authenticate(r *http.Request, nonce []byte) (string, bool) {
 	if err != nil || len(proof) != sha256.Size {
 		return "", false
 	}
-	expected, _ := base64.RawURLEncoding.DecodeString(requestProof(policy.tokenHash, "webhook-network-agent-proof-v1", nonce, r))
+	expected, _ := base64.RawURLEncoding.DecodeString(requestProof(policy.AuthenticationKey(), "webhook-network-agent-proof-v1", nonce, r))
 	if subtle.ConstantTimeCompare(proof, expected) != 1 {
 		return "", false
 	}

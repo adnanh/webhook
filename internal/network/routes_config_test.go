@@ -32,10 +32,10 @@ hub:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Hub.Routes[0].targets; !reflect.DeepEqual(got, []string{"a1", "a2", "a20"}) {
+	if got := cfg.Hub.Routes[0].TargetNodes(); !reflect.DeepEqual(got, []string{"a1", "a2", "a20"}) {
 		t.Fatalf("wildcard targets = %v", got)
 	}
-	if got := cfg.Hub.Routes[1].targets; !reflect.DeepEqual(got, []string{"a1", "a2"}) {
+	if got := cfg.Hub.Routes[1].TargetNodes(); !reflect.DeepEqual(got, []string{"a1", "a2"}) {
 		t.Fatalf("group targets = %v", got)
 	}
 	hub := NewHub(cfg.Hub)
