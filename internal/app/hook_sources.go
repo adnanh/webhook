@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"time"
 
@@ -77,23 +76,6 @@ var (
 	hookLoadFailures       = make(map[string]hookLoadFailure)
 	lastHooksLoadTime      time.Time
 )
-
-// Both runtime strict loading and local management use the same parser and
-// diagnostics. Parser/template errors may contain expanded secrets; report the
-// source and category rather than the raw error in strict mode.
-func loadHookFile(path string, asTemplate, strict bool) (hook.Hooks, error) {
-	var hs hook.Hooks
-	var err error
-	if strict {
-		err = hs.LoadFromFileStrict(path, asTemplate)
-	} else {
-		err = hs.LoadFromFile(path, asTemplate)
-	}
-	if err != nil && strict {
-		return nil, fmt.Errorf("%s: 配置解析失败", path)
-	}
-	return hs, err
-}
 
 func initializeHookSources() error {
 	explicit := append([]string(nil), hooksFiles...)
@@ -166,55 +148,6 @@ func normalizeSourcePath(path string) (string, error) {
 		return "", err
 	}
 	return abs, nil
-}
-
-func isHooksConfigFile(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".json", ".yaml", ".yml":
-		return true
-	default:
-		return false
-	}
-}
-
-func directoryHooksFiles(directory string) ([]string, error) {
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read hooks directory %q: %w", directory, err)
-	}
-
-	resolvedDirectory, err := filepath.EvalSymlinks(directory)
-	if err != nil {
-		return nil, fmt.Errorf("cannot resolve hooks directory %q: %w", directory, err)
-	}
-
-	files := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !isHooksConfigFile(entry.Name()) {
-			continue
-		}
-
-		path := filepath.Join(directory, entry.Name())
-		resolvedPath, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			log.Printf("ignoring hooks file %s: %v", path, err)
-			continue
-		}
-		relative, err := filepath.Rel(resolvedDirectory, resolvedPath)
-		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
-			log.Printf("ignoring hooks file %s because it resolves outside its configured directory", path)
-			continue
-		}
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			log.Printf("ignoring hooks file %s because it is not a regular file", path)
-			continue
-		}
-		files = append(files, path)
-	}
-
-	sort.Strings(files)
-	return files, nil
 }
 
 func syncHooksDirectory(directory string) error {

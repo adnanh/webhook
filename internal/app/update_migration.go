@@ -4,11 +4,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"runtime"
-	"time"
 
 	yaml "gopkg.in/yaml.v2"
 )
@@ -105,38 +102,7 @@ func hasMigrationHooks(cfg map[string]interface{}) bool {
 // Use detached flag values: validating a migration must not alter this process's
 // configuration or echo values that may contain credentials.
 func validateMigrationFlags(cfg map[string]interface{}) error {
-	fs := flag.NewFlagSet("migration", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	flag.CommandLine.VisitAll(func(f *flag.Flag) {
-		g, ok := f.Value.(flag.Getter)
-		if !ok {
-			return
-		}
-		switch g.Get().(type) {
-		case bool:
-			fs.Bool(f.Name, false, "")
-		case int:
-			fs.Int(f.Name, 0, "")
-		case int64:
-			fs.Int64(f.Name, 0, "")
-		case time.Duration:
-			fs.Duration(f.Name, 0, "")
-		case string:
-			fs.String(f.Name, "", "")
-		}
-	})
-	for _, key := range []string{"hooks", "hooks-dir", "header", "socket", "network-config"} {
-		if fs.Lookup(key) == nil {
-			fs.String(key, "", "")
-		}
-	}
-	if runtime.GOOS != "windows" {
-		for _, key := range []string{"setuid", "setgid"} {
-			if fs.Lookup(key) == nil {
-				fs.Int(key, 0, "")
-			}
-		}
-	}
+	fs := newServiceConfigSchema()
 	for key, value := range cfg {
 		if key == "network" {
 			continue
