@@ -1,3 +1,5 @@
+//go:build !webhook
+
 package app
 
 import (

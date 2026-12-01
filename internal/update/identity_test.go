@@ -106,7 +106,11 @@ func TestInspectExecutableIdentityAndLegacy(t *testing.T) {
 			if (err == nil) != valid {
 				t.Fatalf("identity=%+v err=%v", got, err)
 			}
-			if valid && got != buildinfo.Current("1.2.3") {
+			expected := buildinfo.Current("1.2.3")
+			if kind == "legacy" {
+				expected.BinaryType = buildinfo.TypeFull
+			}
+			if valid && got != expected {
 				t.Fatalf("identity=%+v", got)
 			}
 			calls, _ := os.ReadFile(trace)

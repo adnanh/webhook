@@ -161,6 +161,12 @@ func redactManagementHook(h hook.Hook, reveal bool) interface{} {
 }
 
 func readLocalHooks(o localHookOptions) ([]localHookFile, error) {
+	return readLocalHookSources(o, true)
+}
+
+// Migration inspection uses the target's configuration capabilities, independent
+// of the updater's build. It validates files without starting runtime services.
+func readLocalHookSources(o localHookOptions, enforceBuild bool) ([]localHookFile, error) {
 	base, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -197,8 +203,13 @@ func readLocalHooks(o localHookOptions) ([]localHookFile, error) {
 		if e = yaml.Unmarshal(data, &cfg); e != nil {
 			return nil, fmt.Errorf("总配置解析失败: %w", e)
 		}
+		if enforceBuild {
+			if err := validateBuildConfigFields(cfg); err != nil {
+				return nil, err
+			}
+		}
 		for key := range cfg {
-			if flag.CommandLine.Lookup(key) == nil && key != "hooks" && key != "hooks-dir" && key != "header" && key != "network" && key != "socket" && key != "setuid" && key != "setgid" {
+			if flag.CommandLine.Lookup(key) == nil && key != "hooks" && key != "hooks-dir" && key != "header" && key != "network" && key != "network-config" && key != "socket" && key != "setuid" && key != "setgid" {
 				return nil, fmt.Errorf("未知总配置选项 %q", key)
 			}
 		}

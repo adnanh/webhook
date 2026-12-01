@@ -59,6 +59,15 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Build pure webhook
+        run: go build -tags webhook -o webhook-only${{ runner.os == 'Windows' && '.exe' || '' }} ./cmd/webhook
+
+      - name: Test pure webhook
+        run: go test -tags webhook ./...
+
+      - name: Vet pure webhook
+        run: go vet -tags webhook ./...
+
       - name: Test installers
         if: matrix.go-version == 'stable'
         run: python scripts/test-installers.py

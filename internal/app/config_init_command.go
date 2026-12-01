@@ -16,7 +16,7 @@ import (
 
 func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintln(stdout, "用法：webhook config init --dir 目录 [--profile global|hub|agent|both] [--format yaml|json] [--dry-run]\n      webhook config template list\n生成最小本地配置或分类参考模板，不启动或注册服务。")
+		fmt.Fprintf(stdout, "用法：webhook config init --dir 目录 [--profile %s] [--format yaml|json] [--dry-run]\n      webhook config template list\n生成最小本地配置或分类参考模板，不启动或注册服务。\n", configProfiles)
 		if len(args) == 0 {
 			return 2
 		}
@@ -33,7 +33,7 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	setCommandHelp(fs, "在新目录或空目录生成最小配置；拒绝覆盖已有文件。")
 	target := fs.String("dir", "", "目标目录（必填）")
-	profile := fs.String("profile", "global", "场景：global、hub、agent、both")
+	profile := fs.String("profile", "global", "场景："+configProfiles)
 	format := fs.String("format", "yaml", "格式：yaml（带注释）或 json（无注释）")
 	dry := fs.Bool("dry-run", false, "只预览，不创建目录或文件")
 	_ = fs.Bool("json", false, "输出 JSON")
@@ -43,8 +43,8 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if *target == "" || fs.NArg() != 0 || (*profile != "global" && *profile != "hub" && *profile != "agent" && *profile != "both") || (*format != "yaml" && *format != "json") {
-		fmt.Fprintln(stderr, "需要 --dir 目录；profile 为 global/hub/agent/both，format 为 yaml/json")
+	if *target == "" || fs.NArg() != 0 || !supportsConfigProfile(*profile) || (*format != "yaml" && *format != "json") {
+		fmt.Fprintf(stderr, "需要 --dir 目录；profile 为 %s，format 为 yaml/json\n", configProfiles)
 		return 2
 	}
 	fail := func(e error) int { fmt.Fprintln(stderr, e); return 1 }
@@ -103,7 +103,7 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 		configuration = append(pretty.Bytes(), '\n')
 		hooksData = []byte("[]\n")
 	}
-	instructions := fmt.Sprintf("配置场景：%s\n启动：webhook --config %s\n初始 Hook 集合为空，/status 可能显示 degraded。\n列出所有配置模板及用途：webhook config template list\n新增 Hook：先生成 hook 模板，编辑后通过 hooks add --config %s --file %s --from Hook对象文件 添加。\nHub/Agent 需先配置注释中指定的高熵令牌和真实地址；生成模板不会自动授权或启动。\n配置使用绝对路径，搬迁目录后需更新路径。\n不自动启动服务、不安装系统服务；参考功能说明已嵌入 YAML 注释，JSON 不含注释。\n", *profile, configName, configName, hooksName)
+	instructions := fmt.Sprintf("配置场景：%s\n启动：webhook --config %s\n初始 Hook 集合为空，/status 可能显示 degraded。\n列出所有配置模板及用途：webhook config template list\n新增 Hook：先生成 hook 模板，编辑后通过 hooks add --config %s --file %s --from Hook对象文件 添加。\n配置使用绝对路径，搬迁目录后需更新路径。\n不自动启动服务、不安装系统服务；参考功能说明已嵌入 YAML 注释，JSON 不含注释。\n", *profile, configName, configName, hooksName)
 	artifacts := map[string][]byte{configName: configuration, hooksName: hooksData, "README.txt": []byte(instructions)}
 	result := map[string]interface{}{"directory": dir, "profile": *profile, "format": *format, "dryRun": *dry, "created": !*dry, "files": []string{configName, hooksName, "README.txt"}, "configuration": string(configuration)}
 	if *dry {

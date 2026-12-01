@@ -150,6 +150,9 @@ func TestWindowsConsoleShutdownHelper(t *testing.T) {
 		{"agent-grace-expired", false, true, false, "10s", "50ms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.viaHub && !supportsNetwork {
+				t.Skip("requires network build")
+			}
 			dir := t.TempDir()
 			marker, ready := filepath.Join(dir, "completed"), filepath.Join(dir, "started")
 			h := hook.Hook{ID: "work", ExecuteCommand: echo, CaptureCommandOutput: tc.sync,

@@ -38,6 +38,9 @@ func TestChineseCommandHelp(t *testing.T) {
 		{"update apply", []string{"交互确认", "可执行文件路径", "更新状态目录"}},
 		{"update rollback", []string{"恢复上一版本", "可执行文件路径", "更新状态目录"}},
 	} {
+		if test.command == "agent" && !supportsNetwork {
+			continue
+		}
 		for _, help := range []string{"-h", "--help"} {
 			t.Run(test.command+"/"+help, func(t *testing.T) {
 				args := append(strings.Fields(test.command), help)

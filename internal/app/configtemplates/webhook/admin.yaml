@@ -1,0 +1,15 @@
+# Admin 模块：仅包含管理界面字段；可与 global/tls 组合。
+# 开启前填入独立随机密钥。
+admin: false # 替换下面两个占位符后再改 true；不提供固定演示口令。
+admin-path: admin
+admin-totp-secret: REPLACE_WITH_RANDOM_BASE32_SECRET
+admin-jwt-secret: REPLACE_WITH_ANOTHER_RANDOM_SECRET
+admin-session-ttl: 1h
+admin-login-limit: 10 # 每个来源 IP 每分钟的登录尝试数，0 不限；满额返回 429。
+# admin-cookie-secure: true # 反向代理终止 HTTPS 时启用；不会自动信任代理头。
+# 登录：兼容 TOTP 的认证器产生动态码；不使用用户名/固定密码登录。
+# 支持修改已加载 Hook、查询节点和检查更新；模板模式下 Hook 写入只读。
+# 对外部署需要 HTTPS、来源限制与登录限流；内置限流仅作用于登录端点，仍可在代理增加保护。
+update-enabled: true
+update-repository: xtulnx/webhook
+# update-state-dir 是尚未接入的预留项，不应把它当成生效的安装目录。

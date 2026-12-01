@@ -42,6 +42,7 @@ func TestLocalTypeChangeAndRollback(t *testing.T) {
 			}
 			t.Setenv("WEBHOOK_PROBE_TARGET", canonical)
 			old := buildinfo.Current("1.2.3")
+			old.BinaryType = buildinfo.TypeFull
 			next := old
 			next.BinaryType = "hub"
 			t.Setenv("WEBHOOK_PROBE_TARGET_JSON", identityJSON(t, old))

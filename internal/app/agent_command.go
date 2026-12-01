@@ -1,3 +1,5 @@
+//go:build !webhook
+
 package app
 
 import (
@@ -15,11 +17,6 @@ import (
 
 	"github.com/xtulnx/webhook/internal/network"
 )
-
-type agentValues []string
-
-func (v *agentValues) String() string     { return strings.Join(*v, ",") }
-func (v *agentValues) Set(s string) error { *v = append(*v, s); return nil }
 
 func runAgentCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("webhook agent", flag.ContinueOnError)
@@ -53,7 +50,7 @@ func runAgentCommand(args []string, stdout, stderr io.Writer) int {
 	shareUser := flags.String("share-basic-user", "", "临时文件分享的 Basic Auth 用户名")
 	sharePassword := flags.String("share-basic-password", "", "临时文件分享的 Basic Auth 密码（会出现在进程参数中）")
 	shareAuthFile := flags.String("share-basic-auth-file", "", "从本地文件读取一行 Basic Auth 凭证，格式为 用户名:密码")
-	var shares, publishes, forwards agentValues
+	var shares, publishes, forwards stringValues
 	flags.Var(&shares, "share", "共享文件或目录，默认只读，格式为 URL名称=本地路径，可重复指定；服务名为 files")
 	flags.Var(&publishes, "publish", "发布 TCP 服务，格式为 服务名=主机:端口，可重复指定")
 	flags.Var(&forwards, "forward", "本机回环转发入口，格式为 主机:端口=节点/服务，可重复指定")

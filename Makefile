@@ -3,6 +3,9 @@ OS ?= darwin freebsd linux openbsd
 ARCHS ?= 386 arm amd64 arm64
 INSTALL_DIR ?= /usr/local/bin
 BINARY_NAME ?= webhook
+TYPE ?= full
+BUILD_DIR = $(if $(filter full,$(TYPE)),build,build/types/$(TYPE))
+TYPE_FLAGS = $(if $(filter webhook,$(TYPE)),-tags webhook)
 COMMAND := ./cmd/webhook
 LDFLAGS ?=
 VERSION ?=
@@ -10,16 +13,22 @@ BUILD_ID ?= t$(shell date -u +%Y%m%d%H%M%S)
 VERSION_FLAGS = $(if $(VERSION),-X main.version=$(VERSION))
 
 .DEFAULT_GOAL := help
-.PHONY: help all build build-dev install test vet deps tidy clean release release-linux release-linux-x86 release-windows demo smoke
+.PHONY: help all check-type check-release-type build build-dev install test vet deps tidy clean release release-linux release-linux-x86 release-windows demo smoke
 
 help: ## 显示可用命令
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "%-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 all: build test ## 构建并测试
 
-build: ## 构建到 build/webhook（Windows 为 webhook.exe）
-	@mkdir -p build
-	$(GO) build -trimpath -ldflags="$(VERSION_FLAGS) $(LDFLAGS)" -o build/$(BINARY_NAME)$(if $(filter windows,$(shell $(GO) env GOOS)),.exe,) $(COMMAND)
+check-type:
+	@case "$(TYPE)" in full|webhook) ;; *) echo "当前支持 TYPE=full 或 webhook，hub/agent 待实施"; exit 2 ;; esac
+
+check-release-type:
+	@test "$(TYPE)" = full || { echo "当前发行矩阵仅支持 full；其他类型使用 make build TYPE=webhook 本机构建"; exit 2; }
+
+build: check-type ## 构建 full（默认）或纯 webhook；裁剪版输出到 build/types/webhook/
+	@mkdir -p "$(BUILD_DIR)"
+	$(GO) build $(TYPE_FLAGS) -trimpath -ldflags="$(VERSION_FLAGS) $(LDFLAGS)" -o "$(BUILD_DIR)/$(BINARY_NAME)$(if $(filter windows,$(shell $(GO) env GOOS)),.exe,)" $(COMMAND)
 
 build-dev: ## 构建带递增预发布版本的本地测试二进制，需要 VERSION=X.Y.Z
 	@test -n "$(VERSION)" || { echo "用法：make build-dev VERSION=X.Y.Z"; exit 2; }
@@ -27,13 +36,13 @@ build-dev: ## 构建带递增预发布版本的本地测试二进制，需要 VE
 
 install: build ## 安装到 INSTALL_DIR（保留 BINARY_NAME 自定义）
 	install -d "$(INSTALL_DIR)"
-	install -m 0755 "build/$(BINARY_NAME)$(if $(filter windows,$(shell $(GO) env GOOS)),.exe,)" "$(INSTALL_DIR)/$(BINARY_NAME)$(if $(filter windows,$(shell $(GO) env GOOS)),.exe,)"
+	install -m 0755 "$(BUILD_DIR)/$(BINARY_NAME)$(if $(filter windows,$(shell $(GO) env GOOS)),.exe,)" "$(INSTALL_DIR)/$(BINARY_NAME)$(if $(filter windows,$(shell $(GO) env GOOS)),.exe,)"
 
-test: ## 执行完整测试
-	$(GO) test ./...
+test: check-type ## 执行完整测试；支持 TYPE=webhook
+	$(GO) test $(TYPE_FLAGS) ./...
 
-vet: ## 执行 Go 静态检查
-	$(GO) vet ./...
+vet: check-type ## 执行 Go 静态检查；支持 TYPE=webhook
+	$(GO) vet $(TYPE_FLAGS) ./...
 
 deps: ## 下载 go.mod 锁定的依赖（不升级版本）
 	$(GO) mod download
@@ -49,7 +58,7 @@ smoke: ## 自动运行全部本机演示（需要 Python 3）
 
 # Query Go's supported target list instead of trying invalid OS/architecture pairs.
 # Do not clean here: separate release targets must not erase each other's archives.
-release: ## 为 OS 和 ARCHS 中支持的 Unix 组合打包到 build/
+release: check-release-type ## 为 OS 和 ARCHS 中支持的 Unix 组合打包到 build/
 	@set -eu; targets="$$($(GO) tool dist list)"; \
 	for os in $(OS); do \
 	  for arch in $(ARCHS); do \

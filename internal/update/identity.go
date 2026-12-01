@@ -92,6 +92,9 @@ func inspectExecutable(ctx context.Context, path string) (buildinfo.Info, error)
 			return identity, errors.New("executable did not report a legacy webhook version")
 		}
 		identity = buildinfo.Current(version)
+		// Historical binaries predate trimmed builds. Their identity must not
+		// inherit the type of the updater performing the probe.
+		identity.BinaryType = buildinfo.TypeFull
 	}
 	if strings.ContainsAny(identity.Version, " \t\r\n") {
 		return identity, errors.New("invalid executable version")

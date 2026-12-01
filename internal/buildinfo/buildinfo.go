@@ -5,10 +5,11 @@ package buildinfo
 import "runtime"
 
 const (
-	Version    = "1.0.0-dev"
-	Repository = "xtulnx/webhook"
-	Product    = "webhook"
-	TypeFull   = "full"
+	Version     = "1.0.0-dev"
+	Repository  = "xtulnx/webhook"
+	Product     = "webhook"
+	TypeFull    = "full"
+	TypeWebhook = "webhook"
 )
 
 // Info is the versioned, machine-readable identity of an executable. It contains
@@ -24,5 +25,5 @@ type Info struct {
 }
 
 func Current(version string) Info {
-	return Info{SchemaVersion: 1, Product: Product, Version: version, BinaryType: TypeFull, OS: runtime.GOOS, Arch: runtime.GOARCH, Repository: Repository}
+	return Info{SchemaVersion: 1, Product: Product, Version: version, BinaryType: BinaryType, OS: runtime.GOOS, Arch: runtime.GOARCH, Repository: Repository}
 }

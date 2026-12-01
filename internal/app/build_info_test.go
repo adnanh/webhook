@@ -21,7 +21,7 @@ func TestBuildInfoBothEntrypoints(t *testing.T) {
 			if runtime.GOOS == "windows" {
 				binary += ".exe"
 			}
-			build := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "build", "-ldflags=-X main.version=9.8.7", "-o", binary, entry)
+			build := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), append([]string{"build"}, testBuildArgs("-ldflags=-X main.version=9.8.7", "-o", binary, entry)...)...)
 			build.Dir = "../.."
 			if out, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("build: %v %s", err, out)
@@ -39,7 +39,7 @@ func TestBuildInfoBothEntrypoints(t *testing.T) {
 				if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 					t.Fatalf("identity JSON: %v %s", err, &out)
 				}
-				if got.Version != "9.8.7" || got.SchemaVersion != 1 || got.Product != "webhook" || got.BinaryType != "full" || got.OS != runtime.GOOS || got.Arch != runtime.GOARCH || got.Repository != "xtulnx/webhook" {
+				if got.Version != "9.8.7" || got.SchemaVersion != 1 || got.Product != "webhook" || got.BinaryType != buildinfo.BinaryType || got.OS != runtime.GOOS || got.Arch != runtime.GOARCH || got.Repository != "xtulnx/webhook" {
 					t.Fatalf("identity=%+v", got)
 				}
 				if errs.Len() != 0 || strings.Contains(out.String(), dir) {

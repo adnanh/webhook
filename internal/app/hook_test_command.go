@@ -70,7 +70,7 @@ func runHookTestCommand(action string, args []string, stdout, stderr io.Writer) 
 	setCommandHelp(fs, "直接指定本地上下文；缺少的触发条件默认免除。explain 永远不执行命令。")
 	var o localHookOptions
 	var c testContext
-	var headers, query, uploads agentValues
+	var headers, query, uploads stringValues
 	fs.StringVar(&o.Config, "config", "", "总配置文件，与 file 互斥")
 	fs.StringVar(&o.File, "file", "", "Hook 文件，与 config 互斥")
 	fs.StringVar(&o.Directory, "working-directory", "", "配置中相对路径的基准目录")

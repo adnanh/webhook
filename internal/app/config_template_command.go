@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,16 +14,22 @@ import (
 	"github.com/ghodss/yaml"
 )
 
-//go:embed configtemplates/*.yaml
-var configurationTemplates embed.FS
-
 type configTemplateInfo struct {
 	Name    string `json:"name"`
 	Purpose string `json:"purpose"`
 	Use     string `json:"use"`
 }
 
-var templateCatalog = []configTemplateInfo{
+func supportsConfigProfile(name string) bool {
+	for _, profile := range strings.Split(configProfiles, "|") {
+		if profile == name {
+			return true
+		}
+	}
+	return false
+}
+
+var templateCatalog = buildTemplateCatalog([]configTemplateInfo{
 	{"global", "全局配置：本机监听、来源/执行/日志及其他功能索引", "webhook --config webhook.yaml"},
 	{"hook", "单个 Hook 对象：基础字段、规则、参数、上传及环境映射", "webhook hooks add --config webhook.yaml --file hooks.yaml --from hook.yaml"},
 	{"hooks", "Hook 数组文件：用于服务直接加载", "webhook -hooks hooks.yaml"},
@@ -37,9 +42,19 @@ var templateCatalog = []configTemplateInfo{
 	{"admin", "Admin/TOTP/JWT 配置：默认关闭，启用前替换密钥", "与 global/hub/agent/both/tls 组合，或合入已有总配置"},
 	{"tls", "TLS 模块：仅 HTTPS 字段，先提供真实证书与私钥", "与 global/hub/agent/both/admin 组合；监听端口由 global 设置"},
 	{"context", "本地 test/explain 上下文：不是真实网络请求", "webhook hooks explain --config webhook.yaml --id example --context context.yaml"},
-}
+})
 
 func templateYAML(name string) ([]byte, error) {
+	known := false
+	for _, item := range templateCatalog {
+		if item.Name == name {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return nil, fmt.Errorf("未知模板 %q；使用 webhook config template list 查看用途", name)
+	}
 	switch name {
 	case "hooks":
 		data, e := templateYAML("hook")
@@ -58,17 +73,7 @@ func templateYAML(name string) ([]byte, error) {
 		}
 		return []byte("# 组网模块：合入总配置，或与 global/admin/tls 一起生成。\n# 凭据需在启动前准备，不能再同时设置 network-config。\nnetwork:\n" + indentTemplate(strings.Join(lines, "\n"))), nil
 	}
-	known := false
-	for _, item := range templateCatalog {
-		if item.Name == name {
-			known = true
-			break
-		}
-	}
-	if !known {
-		return nil, fmt.Errorf("未知模板 %q；使用 webhook config template list 查看用途", name)
-	}
-	data, err := configurationTemplates.ReadFile("configtemplates/" + name + ".yaml")
+	data, err := readConfigurationTemplate(name)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +170,7 @@ func renderConfigTemplates(names []string, format string) ([]byte, error) {
 }
 func runConfigTemplateCommand(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintln(stdout, "用法：webhook config template list [--json]\n      webhook config template <模块> [模块...] [--format yaml|json] [--output 路径]\n默认输出带中文注释的 YAML；JSON 无注释。子模块仅生成目标字段。可组合 global、hub/agent/both（三选一）、admin、tls；其余模板单独生成。模块名放在选项之前。\n示例：webhook config template global hub admin --output webhook.yaml\n生成后按注释填写，不会执行或自动应用配置。")
+		fmt.Fprintln(stdout, "用法：webhook config template list [--json]\n      webhook config template <模块> [模块...] [--format yaml|json] [--output 路径]\n默认输出带中文注释的 YAML；JSON 无注释。子模块仅生成目标字段。可组合模块随构建提供；使用 list 查看本构建目录；其余模板单独生成。模块名放在选项之前。\n示例：webhook config template global admin --output webhook.yaml\n生成后按注释填写，不会执行或自动应用配置。")
 		if len(args) == 0 {
 			return 2
 		}

@@ -59,7 +59,7 @@ func validateUpdateMigration(config, directory, kind string) error {
 	if err != nil {
 		return errors.New("迁移组网配置无效，请检查角色和凭据")
 	}
-	_, err = readLocalHooks(localHookOptions{Config: config, Directory: directory})
+	_, err = readLocalHookSources(localHookOptions{Config: config, Directory: directory}, false)
 	if err != nil {
 		return err
 	}
@@ -125,7 +125,7 @@ func validateMigrationFlags(cfg map[string]interface{}) error {
 			fs.String(f.Name, "", "")
 		}
 	})
-	for _, key := range []string{"hooks", "hooks-dir", "header", "socket"} {
+	for _, key := range []string{"hooks", "hooks-dir", "header", "socket", "network-config"} {
 		if fs.Lookup(key) == nil {
 			fs.String(key, "", "")
 		}

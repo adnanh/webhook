@@ -43,6 +43,9 @@ func loadConfigFile(path string) error {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return fmt.Errorf("failed to parse config file %q: %w", path, err)
 	}
+	if err := validateBuildConfigFields(cfg); err != nil {
+		return err
+	}
 	if _, inline := cfg["network"]; inline {
 		if _, external := cfg["network-config"]; external {
 			return fmt.Errorf("config file %q cannot set both network and network-config", path)

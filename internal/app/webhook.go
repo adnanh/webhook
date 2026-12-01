@@ -60,7 +60,6 @@ var (
 	accessWhitelist    = flag.String("access-whitelist", "", "允许访问服务的客户端 IP 或 CIDR，多个值用逗号分隔")
 	accessBlacklist    = flag.String("access-blacklist", "", "禁止访问服务的客户端 IP 或 CIDR，多个值用逗号分隔")
 	maxBodySize        = flag.Int64("max-body-size", 10<<20, "Webhook 请求体大小上限（字节）；0 表示不限制")
-	networkConfigPath  = flag.String("network-config", "", "独立 Hub/Agent 组网 YAML 配置路径，优先于总配置中的 network 部分")
 
 	responseHeaders  hook.ResponseHeaders
 	hooksFiles       hook.HooksFiles

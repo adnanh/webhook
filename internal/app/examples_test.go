@@ -210,6 +210,9 @@ func TestDocumentedExamples(t *testing.T) {
 }
 
 func TestDocumentedNetworkConfigs(t *testing.T) {
+	if !supportsNetwork {
+		t.Skip("requires network build")
+	}
 	t.Setenv("DEMO_NODE_TOKEN", strings.Repeat("a", 64))
 	for _, name := range []string{"WEBHOOK_A1_TOKEN", "WEBHOOK_A2_TOKEN", "WEBHOOK_ALICE_TOKEN", "WEBHOOK_DEMO_HOOK_TOKEN"} {
 		t.Setenv(name, strings.Repeat("b", 64))

@@ -85,6 +85,9 @@ func TestGracefulShutdown(t *testing.T) {
 }
 
 func TestGracefulShutdownAgentOnlyViaHub(t *testing.T) {
+	if !supportsNetwork {
+		t.Skip("requires network build")
+	}
 	binary, cleanup := buildWebhook(t)
 	defer cleanup()
 	echo, cleanupEcho := buildHookecho(t)

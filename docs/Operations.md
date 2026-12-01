@@ -52,7 +52,7 @@ WEBHOOK_VERSION=v1.0.0 WEBHOOK_INSTALL_DIR="$HOME/.local/bin" sh install.sh
 
 脚本先识别已有程序的身份并保持构建类型，再将 latest 解析为固定 tag，再下载对应归档及 checksums.txt，强制核验 SHA256，运行新程序确认类型、平台和版本，最后替换目标。下载、校验、解压或版本检查失败时保留原文件。Unix 使用同目录临时文件和重命名，可替换正在运行的二进制；Windows 更新前需停止占用 webhook.exe 的服务或进程。
 
-当前发行产物仍只有 full，其他类型的选择与保持已用模拟制品测试，真实构建尚待实施。已有安装不允许通过脚本直接变更类型；跨类型请使用下文带迁移配置检查的 `update apply --type ... --force-type-change`。脚本拒绝身份未知的已有文件及符号链接目标，并与内置更新器共用 `<目标>.update.lock`。Windows PowerShell 5.1 和 PowerShell 7 的离线安装测试已通过，覆盖身份、类型保持、旧版兼容、目标锁及文件占用失败后的恢复；测试中的用户 PATH 写入已隔离为内存状态，不修改注册表。该验收不代表真实角色制品已拆分，也不代表生产服务已完成实机验收。
+当前发行产物仍只有 full；源码已支持 full 与纯 webhook 两种真实构建，hub/agent 构建及完整发行矩阵尚待实施。其他类型的选择与保持此前已用模拟制品测试。已有安装不允许通过脚本直接变更类型；跨类型请使用下文带迁移配置检查的 `update apply --type ... --force-type-change`。脚本拒绝身份未知的已有文件及符号链接目标，并与内置更新器共用 `<目标>.update.lock`。Windows PowerShell 5.1 和 PowerShell 7 的离线安装测试已通过，覆盖身份、类型保持、旧版兼容、目标锁及文件占用失败后的恢复；测试中的用户 PATH 写入已隔离为内存状态，不修改注册表。该安装验收不代表四种真实制品的升级验收，也不代表生产服务已完成实机验收。
 
 安装脚本只替换指定目录下的程序，不修改服务配置，也不自动重启服务。更新已有安装时，`WEBHOOK_INSTALL_DIR` / `-InstallDir` 应指向原安装目录；安装后手动重启服务。需要更新状态和回滚记录时，使用下文内置 `webhook update` 命令。
 
@@ -65,9 +65,9 @@ webhook -build-info
 webhook -version
 ```
 
-`-build-info`（也接受 `--build-info`）输出单个 JSON 对象，然后退出，不加载 Hook、不监听端口、不创建 PID 或运行控制资源。JSON 字段为：`schemaVersion`（当前 1）、`product`（webhook）、`version`、`binaryType`（当前 full）、`os`、`arch` 和 `repository`。查询在服务参数校验前执行，但显式提供的总配置仍须可读取和解析；更新器应单独调用该参数。它不能与 `-version` 或 `-list-cipher-suites` 同时使用。
+`-build-info`（也接受 `--build-info`）输出单个 JSON 对象，然后退出，不加载 Hook、不监听端口、不创建 PID 或运行控制资源。JSON 字段为：`schemaVersion`（当前 1）、`product`（webhook）、`version`、`binaryType`（full 或 webhook，取决于构建）、`os`、`arch` 和 `repository`。查询在服务参数校验前执行，但显式提供的总配置仍须可读取和解析；更新器应单独调用该参数。它不能与 `-version` 或 `-list-cipher-suites` 同时使用。
 
-两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。当前尚未提供 hub、agent、纯 webhook 的独立构建，因此身份始终为 full，也没有设置类型的运行参数。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询、类型化清单和显式类型变更协议；安装脚本也已接入类型选择与保持；独立构建仍待实施，当前发行产物只有 full。
+两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。默认构建身份为 full；使用 `-tags webhook` 或 `make build TYPE=webhook` 生成实际裁剪的 webhook 构建，身份为 webhook。类型由编译选择，不提供修改类型的运行参数。hub/agent 的真实构建仍待实施。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询、类型化清单和显式类型变更协议；安装脚本也已接入类型选择与保持；四种构建尚未全部完成，当前发行产物只有 full。
 
 ## 历史版本迁移
 
@@ -199,6 +199,23 @@ make build-dev VERSION=0.2.0 BUILD_ID=t20261123153001
 ```
 
 `build-dev` 默认用 UTC 编译时间（精确到秒）生成类似 `0.2.0-dev.t20261123153000` 的版本。同一基础版本下，时间越晚的测试构建排序越高，同秒连续构建时可显式指定更大的、同格式的 `BUILD_ID`。正式版 `0.2.0` 排在该系列测试版之后。如果已经安装了正式版 `0.2.0`，想让检查提示更新，可以使用下一版本的测试构建，例如 `make build-dev VERSION=0.2.1`。SemVer 的 `+时间` 构建元数据不参与排序。直接用 Go 构建也可以注入版本，例如 `go build -ldflags '-X main.version=0.2.0' ./cmd/webhook`。
+
+### 纯 webhook 源码构建
+
+```sh
+make build TYPE=webhook VERSION=1.0.0-dev
+./build/types/webhook/webhook -build-info
+# 也可直接构建；根入口同样支持 -tags webhook。
+go build -tags webhook -o build/types/webhook/webhook ./cmd/webhook
+make test TYPE=webhook
+make vet TYPE=webhook
+```
+
+默认 `make build` 和不带标签的 Go 构建继续生成 full，默认输出路径保持 `build/webhook`。纯 webhook 输出到 `build/types/webhook/webhook`（Windows 自动补 `.exe`），实际排除组网运行包、WebSocket 传输、TCP/UDP 转发和临时文件分享实现；保留本地 Hook、Admin、CLI、状态、系统服务管理及更新。它仍携带独立配置解析包，用于检查迁移的目标配置，不装配组网运行实例。
+
+纯 webhook 不注册 `-network-config`；总配置和本地 Hook 管理命令拒绝 `network` / `network-config` 字段，`agent` 命令和组网模板明确报错。帮助、模板目录及嵌入的参考配置随构建裁剪，Admin 不注册节点管理接口，组网传输和分享路径返回 404。`config init` 仅支持 global，模板保留 global、hook、hooks、context、admin、tls。现有 full 的配置、路由和组网能力保持兼容。
+
+当前 `make release` 仍只生成 full，传入其他 TYPE 会拒绝执行；hub/agent 的真实构建、四类型发行矩阵及真实制品升级/切换/回滚整体验收尚未完成。macOS 的运行验证与 Linux/Windows 交叉编译分别记录，不将交叉编译称为目标平台实机验收。
 
 ### 显式切换构建类型
 

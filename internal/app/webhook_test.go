@@ -76,6 +76,9 @@ func TestStaticParams(t *testing.T) {
 }
 
 func TestNetworkHubStartsWithoutHooks(t *testing.T) {
+	if !supportsNetwork {
+		t.Skip("requires network build")
+	}
 	webhook, cleanup := buildWebhook(t)
 	defer cleanup()
 	dir := t.TempDir()
@@ -168,6 +171,9 @@ func TestWebhookExecutionPreparationAndOutputLimit(t *testing.T) {
 }
 
 func TestNetworkHubMainConfig(t *testing.T) {
+	if !supportsNetwork {
+		t.Skip("requires network build")
+	}
 	webhook, cleanup := buildWebhook(t)
 	defer cleanup()
 	dir := t.TempDir()
@@ -223,6 +229,9 @@ func TestNetworkHubMainConfig(t *testing.T) {
 }
 
 func TestNetworkAgentWithHTTPSWebhook(t *testing.T) {
+	if !supportsNetwork {
+		t.Skip("requires network build")
+	}
 	webhook, cleanupWebhook := buildWebhook(t)
 	defer cleanupWebhook()
 	hookecho, cleanupHookecho := buildHookecho(t)
@@ -315,6 +324,9 @@ agent:
 }
 
 func TestNetworkAgentWebhookOnlyViaHub(t *testing.T) {
+	if !supportsNetwork {
+		t.Skip("requires network build")
+	}
 	webhook, cleanupWebhook := buildWebhook(t)
 	defer cleanupWebhook()
 	hookecho, cleanupHookecho := buildHookecho(t)
@@ -636,7 +648,7 @@ func buildWebhook(t *testing.T) (binPath string, cleanupFn func()) {
 	}
 
 	gobin := filepath.Join(runtime.GOROOT(), "bin", "go")
-	cmd := exec.Command(gobin, "build", "-o", binPath, "../../cmd/webhook")
+	cmd := exec.Command(gobin, append([]string{"build"}, testBuildArgs("-o", binPath, "../../cmd/webhook")...)...)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Building webhook: %v\n%s", err, output)
 	}

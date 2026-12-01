@@ -1,7 +1,10 @@
+//go:build !webhook
+
 package app
 
 import (
 	"context"
+	"flag"
 	"log"
 	"net"
 	"net/http"
@@ -9,6 +12,12 @@ import (
 
 	"github.com/xtulnx/webhook/internal/network"
 )
+
+const supportsNetwork = true
+
+var networkConfigPath = flag.String("network-config", "", "独立 Hub/Agent 组网 YAML 配置路径，优先于总配置中的 network 部分")
+
+func validateBuildConfigFields(map[string]interface{}) error { return nil }
 
 // loadServiceRole assembles the existing full build. Separate builds will
 // replace this factory together with their supported implementations.
