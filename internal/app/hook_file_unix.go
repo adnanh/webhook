@@ -33,6 +33,15 @@ func preserveHookFileMetadata(f *os.File, original os.FileInfo, _ string) error 
 }
 func replaceHookFile(from, to string, _ bool) error { return os.Rename(from, to) }
 
+func replaceHookFileChecked(from, to string, exists bool, check func() error) error {
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return replaceHookFile(from, to, exists)
+}
+
 // A privileged CLI must not leave a root-only lock in a service-owned directory.
 func prepareHookLockFile(f *os.File, dir string) error {
 	info, err := os.Stat(dir)

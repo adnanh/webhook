@@ -125,7 +125,15 @@ func (s hookDiskSnapshot) unchanged() error {
 	return nil
 }
 
-func writeHookReplacement(path string, data []byte, original os.FileInfo) error {
+func writeHookReplacement(path string, data []byte, original os.FileInfo, checks ...func() error) error {
+	if original != nil && len(checks) == 0 {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		snapshot := hookDiskSnapshot{path: path, info: original, data: raw}
+		checks = append(checks, snapshot.unchanged)
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".webhook-write-*")
 	if err != nil {
 		return err
@@ -149,7 +157,15 @@ func writeHookReplacement(path string, data []byte, original os.FileInfo) error 
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	return replaceHookFile(name, path, original != nil)
+	check := func() error {
+		for _, validate := range checks {
+			if err := validate(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return replaceHookFileChecked(name, path, original != nil, check)
 }
 
 // commitHookSnapshot is called only while all participating directory locks are held.
@@ -201,7 +217,15 @@ func commitHookSnapshot(all []hookDiskSnapshot, target string, next hook.Hooks) 
 			return "", err
 		}
 	}
-	if err = writeHookReplacement(target, data, source.info); err != nil {
+	check := func() error {
+		for _, s := range all {
+			if err := s.unchanged(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err = writeHookReplacement(target, data, source.info, check); err != nil {
 		return "", err
 	}
 	ok = true

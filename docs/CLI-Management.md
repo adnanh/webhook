@@ -143,7 +143,7 @@ webhook hooks test --file ./hooks.yaml --id deploy --remote-ip 192.0.2.10 --quer
 
 默认辅助模式：缺少的触发条件记为 `assumptions`，允许继续；明确提供的错误值照常拒绝。缺少 IP 不会自动选取白名单地址。缺失 OR 分支不能掩盖已提供分支的失败，NOT 下的缺失条件整项免除。`--strict` 关闭免除。命令映射需要的数据必须提供；缺少 argv/env/文件来源时在执行前失败。
 
-`explain` 永远不执行；`test` 仅在指定 `--execute` 时执行一次并同步等待。使用 CLI 当前账号和环境，共用原有执行器，默认最多 30 秒；`--timeout` 可调整，与非零 Hook/全局超时取更短值。Ctrl+C 在 Unix 上取消命令进程组，在 Windows 上取消直接子进程；Unix 子进程若主动创建新会话或进程组，不承诺随之终止。命令会真实产生业务副作用。
+`explain` 永远不执行；`test` 仅在指定 `--execute` 时执行一次并同步等待。使用 CLI 当前账号和环境，共用原有执行器，默认最多 30 秒；`--timeout` 可调整，与非零 Hook/全局超时取更短值。Ctrl+C 在 Unix 上取消命令进程组，在 Windows 上取消命令 Job 内的进程及其后代；Unix 子进程若主动创建新会话或进程组，不承诺随之终止。命令会真实产生业务副作用。
 
 支持重复 `--header 名称=值`、`--query 名称=值`、`--uploaded-file 字段名=路径`、`--method`、`--body-file` / `--payload-file`、`--content-type`。body-file 与 payload-file 互斥。原始 body 复用 JSON/XML/URL 编码表单解析；payload-file 是已解析 JSON。指定签名时必须有原始 body-file，不能由 payload 推测签名字节。Scalr 签名的本地预演尚不支持，会明确报错。
 

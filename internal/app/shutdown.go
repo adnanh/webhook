@@ -81,7 +81,7 @@ func runServiceUntilStopped(ctx context.Context, server *http.Server, serve func
 		log.Print("shutdown grace expired; cancelling commands")
 		serviceExecutions.cancel()
 		_ = server.Close()
-		// Allow direct-child cancellation and temporary-file cleanup to finish.
+		// Allow command-tree cancellation and temporary-file cleanup to finish.
 		timer := time.NewTimer(shutdownCleanupTimeout)
 		defer timer.Stop()
 		select {

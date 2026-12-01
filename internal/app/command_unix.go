@@ -9,6 +9,8 @@ import (
 	"syscall"
 )
 
+func runHookCommand(cmd *exec.Cmd) error { return cmd.Run() }
+
 // Isolate business commands from the server's process group. Descendants which
 // stay in this group are cancelled together; deliberately detached sessions
 // require an external supervisor and are outside this boundary.

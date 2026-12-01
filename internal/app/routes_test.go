@@ -10,6 +10,40 @@ import (
 	"github.com/xtulnx/webhook/internal/network"
 )
 
+func TestHTTPRoutesWithoutNetwork(t *testing.T) {
+	restore := setupAdminTestState(t)
+	defer restore()
+	savedHooks, savedStatus := *hooksURLPrefix, *statusURLPrefix
+	savedWhitelist, savedBlacklist := parsedAccessWhitelist, parsedAccessBlacklist
+	defer func() {
+		*hooksURLPrefix, *statusURLPrefix = savedHooks, savedStatus
+		parsedAccessWhitelist, parsedAccessBlacklist = savedWhitelist, savedBlacklist
+	}()
+	*hooksURLPrefix, *statusURLPrefix = "hooks", "status"
+	parsedAccessWhitelist, parsedAccessBlacklist = nil, nil
+	handler := newHTTPHandler(roleRoutes{})
+	for _, tc := range []struct {
+		path string
+		code int
+		body string
+	}{
+		{"/", http.StatusOK, "OK"},
+		{"/status", http.StatusOK, `"status":"degraded"`},
+		{"/hooks/missing", http.StatusNotFound, "Hook not found."},
+		{network.ControlPath, http.StatusNotFound, "404 page not found"},
+		{network.DataPath, http.StatusNotFound, "404 page not found"},
+		{"/admin/api/network/nodes", http.StatusNotFound, "404 page not found"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+			if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.body) {
+				t.Fatalf("status=%d body=%q; want %d containing %q", w.Code, w.Body.String(), tc.code, tc.body)
+			}
+		})
+	}
+}
+
 func TestHTTPRouteGroups(t *testing.T) {
 	restore := setupAdminTestState(t)
 	defer restore()
@@ -31,7 +65,7 @@ func TestHTTPRouteGroups(t *testing.T) {
 		},
 	})
 	defer hub.Close()
-	handler := newHTTPHandler(hub)
+	handler := newNetworkHTTPHandler(hub)
 	for _, test := range []struct {
 		path   string
 		status int

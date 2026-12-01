@@ -8,13 +8,19 @@ import (
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/gorilla/mux"
 	"github.com/xtulnx/webhook/internal/middleware"
-	"github.com/xtulnx/webhook/internal/network"
 )
 
-// newHTTPHandler assembles service, management, and business routes. Network
-// transport uses its own authentication and is dispatched outside the HTTP
-// access-control middleware, as it was before these groups were extracted.
-func newHTTPHandler(hub *network.Hub) http.Handler {
+// roleRoutes supplies role-specific routes without coupling the common HTTP
+// router to their implementations. Transport authentication remains outside
+// the common HTTP access-control middleware.
+type roleRoutes struct {
+	hasHub             bool
+	registerManagement func(*mux.Router)
+	registerBusiness   func(*mux.Router)
+	wrapTransport      func(http.Handler) http.Handler
+}
+
+func newHTTPHandler(role roleRoutes) http.Handler {
 	r := mux.NewRouter()
 	r.Use(middleware.RequestID(
 		middleware.UseXRequestIDHeaderOption(*useXRequestID),
@@ -27,10 +33,20 @@ func newHTTPHandler(hub *network.Hub) http.Handler {
 		r.Use(middleware.Dumper(log.Writer()))
 	}
 
-	registerServiceRoutes(r, hub != nil)
-	registerManagementRoutes(r, hub)
-	registerBusinessRoutes(r, hub)
-	return networkTransportHandler(r, hub)
+	registerServiceRoutes(r, role.hasHub)
+	registerAdminRoutes(r, role.hasHub)
+	if role.registerManagement != nil {
+		role.registerManagement(r)
+	}
+	// Explicit role routes take precedence over the local /hooks/{id} pattern.
+	if role.registerBusiness != nil {
+		role.registerBusiness(r)
+	}
+	r.HandleFunc(makeRoutePattern(hooksURLPrefix), hookHandler)
+	if role.wrapTransport != nil {
+		return role.wrapTransport(r)
+	}
+	return r
 }
 
 func registerServiceRoutes(r *mux.Router, hasHub bool) {
@@ -41,15 +57,4 @@ func registerServiceRoutes(r *mux.Router, hasHub bool) {
 		fmt.Fprint(w, "OK")
 	})
 	registerStatusRoute(r, hasHub)
-}
-
-func registerManagementRoutes(r *mux.Router, hub *network.Hub) {
-	registerAdminRoutes(r, hub != nil)
-	registerNetworkAdminRoutes(r, hub)
-}
-
-func registerBusinessRoutes(r *mux.Router, hub *network.Hub) {
-	// Explicit Hub routes take precedence over the local /hooks/{id} pattern.
-	registerNetworkHookRoutes(r, hub)
-	r.HandleFunc(makeRoutePattern(hooksURLPrefix), hookHandler)
 }

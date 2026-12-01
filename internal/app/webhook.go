@@ -22,7 +22,6 @@ import (
 	"github.com/xtulnx/webhook/internal/buildinfo"
 	"github.com/xtulnx/webhook/internal/hook"
 	"github.com/xtulnx/webhook/internal/middleware"
-	"github.com/xtulnx/webhook/internal/network"
 	"github.com/xtulnx/webhook/internal/pidfile"
 
 	"github.com/gorilla/mux"
@@ -186,23 +185,12 @@ func Main(buildVersion, manifestPublicKey string) {
 		os.Exit(0)
 	}
 
-	var networkConfig *network.Config
-	if *networkConfigPath != "" {
-		var err error
-		networkConfig, err = network.LoadConfig(*networkConfigPath)
-		if err != nil {
-			fmt.Println("error:", err)
-			os.Exit(1)
-		}
-	} else if len(inlineNetworkConfig) != 0 {
-		var err error
-		networkConfig, err = network.ParseConfig(inlineNetworkConfig, inlineNetworkBase)
-		if err != nil {
-			fmt.Println("error:", err)
-			os.Exit(1)
-		}
+	role, err := loadServiceRole()
+	if err != nil {
+		fmt.Println("error:", err)
+		os.Exit(1)
 	}
-	if networkConfig != nil && networkConfig.Mode == "agent" && !networkConfig.Agent.WithWebhook {
+	if serve := role.standalone(); serve != nil {
 		log.SetPrefix("[webhook] ")
 		if *logPath != "" {
 			file, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -214,31 +202,14 @@ func Main(buildVersion, manifestPublicKey string) {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := network.RunAgent(ctx, networkConfig.Agent, network.AgentOptions{Version: version}); err != nil {
+		if err := serve(ctx); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
-	if networkConfig != nil && networkConfig.Agent != nil && networkConfig.Agent.WithWebhook {
-		if err := prepareWebhookAgent(networkConfig.Agent); err != nil {
-			fmt.Println("error:", err)
-			os.Exit(1)
-		}
-		if networkConfig.Agent.WebhookOnlyViaHub {
-			*realIPHeader = network.ClientIPHeader
-			*trustedProxies = "127.0.0.1,::1"
-			if err := initTrustedProxies(); err != nil {
-				fmt.Println("error:", err)
-				os.Exit(1)
-			}
-		} else if *realIPHeader == "" && *trustedProxies == "" {
-			*realIPHeader = network.ClientIPHeader
-			*trustedProxies = "127.0.0.1,::1"
-			if err := initTrustedProxies(); err != nil {
-				fmt.Println("error:", err)
-				os.Exit(1)
-			}
-		}
+	if err := role.prepare(); err != nil {
+		fmt.Println("error:", err)
+		os.Exit(1)
 	}
 
 	if (setUID != 0 || setGID != 0) && (setUID == 0 || setGID == 0) {
@@ -250,7 +221,7 @@ func Main(buildVersion, manifestPublicKey string) {
 		*verbose = true
 	}
 
-	if len(hooksFiles) == 0 && len(hooksDirectories) == 0 && (networkConfig == nil || networkConfig.Agent != nil && networkConfig.Agent.WithWebhook) {
+	if len(hooksFiles) == 0 && len(hooksDirectories) == 0 && role.usesLocalHooks() {
 		hooksFiles = append(hooksFiles, "hooks.json")
 	}
 
@@ -272,9 +243,8 @@ func Main(buildVersion, manifestPublicKey string) {
 	// this may be modified by trySocketListener
 	addr = fmt.Sprintf("%s:%d", *ip, *port)
 
-	onlyViaHub := networkConfig != nil && networkConfig.Agent != nil && networkConfig.Agent.WebhookOnlyViaHub
 	var ln net.Listener
-	if !onlyViaHub {
+	if !role.onlyViaHub() {
 		var err error
 		ln, err = trySocketListener()
 		if err != nil {
@@ -370,7 +340,7 @@ func Main(buildVersion, manifestPublicKey string) {
 	}
 	defer stopControl()
 
-	if !*verbose && !*noPanic && len(hooksDirectories) == 0 && lenLoadedHooks() == 0 && (networkConfig == nil || networkConfig.Agent != nil && networkConfig.Agent.WithWebhook) {
+	if !*verbose && !*noPanic && len(hooksDirectories) == 0 && lenLoadedHooks() == 0 && role.usesLocalHooks() {
 		log.SetOutput(os.Stdout)
 		log.Fatalln("couldn't load any hooks from file!\naborting webhook execution since the -verbose flag is set to false.\nIf, for some reason, you want webhook to start without the hooks, either use -verbose flag, or -nopanic")
 	}
@@ -386,61 +356,19 @@ func Main(buildVersion, manifestPublicKey string) {
 	// Clean up input
 	*httpMethods = strings.ToUpper(strings.ReplaceAll(*httpMethods, " ", ""))
 
-	var hub *network.Hub
-	if networkConfig != nil && networkConfig.Hub != nil {
-		if err := validateNetworkRoutes(networkConfig.Hub); err != nil {
-			log.Fatal(err)
-		}
-		hub = network.NewHub(networkConfig.Hub)
-		defer hub.Close()
+	handler, err := role.handler()
+	if err != nil {
+		log.Fatal(err)
 	}
-	handler := newHTTPHandler(hub)
+	defer role.close()
 
 	// Create common HTTP server settings
 	svr := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	if networkConfig != nil && networkConfig.Agent != nil {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		var provider func() []network.HookInfo
-		if networkConfig.Agent.WithWebhook {
-			provider = networkHookInventory
-		}
-		options := network.AgentOptions{Version: version, Hooks: provider, Downstream: hub}
-		if networkConfig.Agent.WithWebhook {
-			options.WebhookHandler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				finish, err := serviceExecutions.begin()
-				if err != nil {
-					http.Error(w, "Service is stopping.", http.StatusServiceUnavailable)
-					return
-				}
-				defer finish()
-				prefix := makeBaseURL(hooksURLPrefix) + "/"
-				if !strings.HasPrefix(req.URL.Path, prefix) || !network.ValidHookID(strings.TrimPrefix(req.URL.Path, prefix)) {
-					http.NotFound(w, req)
-					return
-				}
-				clientIP := net.ParseIP(req.Header.Get(network.ClientIPHeader))
-				if clientIP == nil {
-					http.Error(w, "invalid network client IP", http.StatusForbidden)
-					return
-				}
-				req = req.WithContext(context.WithValue(req.Context(), networkClientIPKey{}, clientIP.String()))
-				handler.ServeHTTP(w, req)
-			})
-		}
-		if onlyViaHub {
-			log.Print("serving hooks only through the network hub")
-			runServiceUntilStopped(stopContext, svr, func() error { return network.RunAgent(ctx, networkConfig.Agent, options) })
-			return
-		}
-		go func() {
-			if err := network.RunAgent(ctx, networkConfig.Agent, options); err != nil {
-				log.Printf("network agent stopped: %v", err)
-			}
-		}()
+	if role.runAgent(stopContext, svr) {
+		return
 	}
 
 	// Serve HTTP
@@ -912,7 +840,7 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 
 	output := &commandOutput{limit: outputLimit}
 	cmd.Stdout, cmd.Stderr = output, output
-	err = cmd.Run()
+	err = runHookCommand(cmd)
 	if ctx.Err() != nil && cmd.Process != nil && cmd.Cancel != nil {
 		// The direct child may have exited while descendants still held its
 		// output pipes, before os/exec's context watcher invoked Cancel.
