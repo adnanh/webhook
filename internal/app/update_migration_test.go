@@ -74,6 +74,7 @@ func TestUpdateTypeFlags(t *testing.T) {
 		{"--force-type-change"},
 		{"--migration-config", "ignored.yaml"},
 		{"--working-directory", "."},
+		{"--service-args", "ignored.json"},
 	} {
 		var out, errs bytes.Buffer
 		if code := runUpdateApply(args, strings.NewReader(""), &out, &errs); code != 2 {

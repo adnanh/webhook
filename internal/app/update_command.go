@@ -169,6 +169,7 @@ func runUpdateApply(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	kind := flags.String("type", "", "目标构建类型，默认保持被替换程序的类型")
 	forceType := flags.Bool("force-type-change", false, "显式允许跨类型变更，须同时指定 type 与迁移配置")
 	migrationConfig := flags.String("migration-config", "", "跨类型变更后将使用的实际总配置文件，不自动改写")
+	serviceArgs := flags.String("service-args", "", "实际服务启动参数的 JSON 数组文件（不含可执行文件），跨类型变更必需")
 	migrationDirectory := flags.String("working-directory", "", "跨类型变更后的实际工作目录，不自动修改服务参数")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -188,12 +189,12 @@ func runUpdateApply(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		return 2
 	}
 
-	if *forceType && *kind == "" || *migrationConfig != "" && !*forceType || *migrationDirectory != "" && *migrationConfig == "" {
+	if *forceType && *kind == "" || *migrationConfig != "" && !*forceType || *migrationDirectory != "" && *migrationConfig == "" || *serviceArgs != "" && !*forceType {
 		fmt.Fprintln(stderr, "类型变更参数不完整，需要 type、force-type-change 和迁移配置上下文")
 		return 2
 	}
 	typeOptions := webhookupdate.TypeChangeOptions{BinaryType: *kind, ForceTypeChange: *forceType, ValidateTypeChange: func(_ string, kind string) error {
-		return validateUpdateMigration(*migrationConfig, *migrationDirectory, kind)
+		return validateUpdateMigrationContext(*migrationConfig, *migrationDirectory, kind, *serviceArgs)
 	}}
 
 	if *self || *file != "" {
@@ -227,7 +228,7 @@ func runUpdateApply(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 			return 1
 		}
 		if preview.CurrentType != preview.LatestType {
-			if err := validateUpdateMigration(*migrationConfig, *migrationDirectory, preview.LatestType); err != nil {
+			if err := validateUpdateMigrationContext(*migrationConfig, *migrationDirectory, preview.LatestType, *serviceArgs); err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1
 			}
@@ -250,7 +251,7 @@ func runUpdateApply(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 			fmt.Fprintln(stderr, "类型变更需要 --type 和 --force-type-change")
 			return 2
 		}
-		if err := validateUpdateMigration(*migrationConfig, *migrationDirectory, *kind); err != nil {
+		if err := validateUpdateMigrationContext(*migrationConfig, *migrationDirectory, *kind, *serviceArgs); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -362,6 +363,6 @@ func writeUpdateUsage(output io.Writer) {
 	fmt.Fprintln(output, "  webhook update apply --self --target 程序路径 [--state-dir 目录] [--yes]")
 	fmt.Fprintln(output, "  webhook update rollback [--target 程序路径] [--state-dir 目录]")
 	fmt.Fprintln(output, "    使用已有更新状态恢复上一版本。")
-	fmt.Fprintln(output, "  类型切换：update apply --type hub --force-type-change --migration-config 配置 --working-directory 工作目录；--yes 仅跳过交互。")
+	fmt.Fprintln(output, "  类型切换：update apply --type hub --force-type-change --migration-config 配置 --working-directory 工作目录 --service-args 启动参数JSON文件；--yes 仅跳过交互。")
 	fmt.Fprintln(output, "\n在具体子命令后添加 --help 查看参数说明，例如 webhook update apply --help。")
 }

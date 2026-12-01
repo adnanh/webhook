@@ -204,12 +204,15 @@ make build-dev VERSION=0.2.0 BUILD_ID=t20261123153001
 webhook update check --target /usr/local/bin/webhook --type hub
 webhook update apply --target /usr/local/bin/webhook --type hub --force-type-change \
   --migration-config /etc/webhook/hub.yaml --working-directory /var/lib/webhook \
+  --service-args ./hub-argv.json \
   --state-dir /var/lib/webhook/update
 ```
 
 本地 `--file` 和新程序的 `--self --target` 使用相同类型参数。同版本可显式切换类型，强制参数不会跳过签名、哈希、身份或迁移配置检查。必须提供重启后实际使用的总配置和工作目录：检查配置字段类型、组网角色/凭据和 Hook 来源，hub 拒绝本地 Hook 来源，webhook 拒绝组网配置，agent 拒绝 Hub/both 配置。此检查不执行命令，也不保证业务健康。
 
-类型变更不会改写配置、工作目录或服务启动参数。当前迁移检查覆盖所提供的总配置，尚不能核对外部服务管理器的额外命令行覆盖项；部署需要额外启动参数时，应先统一到总配置并核对服务实际启动方式，再切换。更新状态记录前后类型；回滚核验备份的版本、类型和平台后恢复。历史无类型状态按 full 兼容，错误身份不会被恢复。回滚程序不会还原用户另行修改的配置或服务参数，重启前须恢复与原类型匹配的部署配置。
+跨类型切换还必须通过 `--service-args` 提供重启后实际服务启动参数的 JSON 字符串数组文件（不含可执行文件），例如 `hub-argv.json` 内容为 `["-c", "/etc/webhook/hub.yaml", "-shutdown-timeout", "30s"]`。该文件最多 64 KiB，必须且只能指定一次总配置路径，并与 `--migration-config` 指向同一文件；相对配置路径按提供的工作目录解析。当前仅接受配置路径和非负的 `shutdown-timeout` 覆盖项，其他参数须先移入总配置再切换，避免未经核对的 Hook、组网、Admin 等命令行覆盖项改变配置含义。此检查基于操作者提供的实际 argv，不自动发现外部服务管理器配置，也不证明所提交参数与外部服务状态一致。
+
+类型变更不会改写配置、工作目录或服务启动参数。更新状态记录前后类型；回滚核验备份的版本、类型和平台后恢复。历史无类型状态按 full 兼容，错误身份不会被恢复。回滚程序不会还原用户另行修改的配置或服务参数，重启前须恢复与原类型匹配的部署配置。
 
 ### 从本地二进制更新
 
