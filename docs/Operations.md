@@ -215,7 +215,7 @@ make vet TYPE=webhook
 
 纯 webhook 不注册 `-network-config`；总配置和本地 Hook 管理命令拒绝 `network` / `network-config` 字段，`agent` 命令和组网模板明确报错。帮助、模板目录及嵌入的参考配置随构建裁剪，Admin 不注册节点管理接口，组网传输和分享路径返回 404。`config init` 仅支持 global，模板保留 global、hook、hooks、context、admin、tls。现有 full 的配置、路由和组网能力保持兼容。
 
-`make release` 默认仍只打包 full；可指定 TYPE，或用 `make release-all` 打包四类。发行矩阵已实现，四类真实制品升级/切换/回滚整体验收尚未完成。macOS 的运行验证与 Linux/Windows 交叉编译分别记录，不将交叉编译称为目标平台实机验收。
+`make release` 默认仍只打包 full；可指定 TYPE，或用 `make release-all` 打包四类。发行矩阵已实现，macOS 原生制品升级/切换/回滚验收见下文。macOS 的运行验证与 Linux/Windows 交叉编译分别记录，不将交叉编译称为目标平台实机验收。
 
 ### hub 源码构建
 
@@ -231,7 +231,7 @@ hub 构建只装配 Hub，必须提供纯 hub 的内联 `network` 或独立 `-ne
 
 本构建不注册本地 Hook、执行参数及 `runtime-dir`，总配置出现这些字段即拒绝，包括空列表或 false；`hooks`、`agent` 命令及 agent/both/hook/context 模板均拒绝。模板目录提供 global、hub、network-hub、admin、tls；`config init` 默认且仅支持 hub，不生成 Hook 文件。启动前须填写节点凭据与公开路由。Hub Admin 使用独立页面，只提供登录、状态、节点清单和更新检查，不提供本地 Hook 读取或写入 API。Admin 默认关闭，启用仍须配置独立密钥。
 
-hub 的受管 systemd 启动参数不追加本地 Hook 控制用的 `-runtime-dir`；服务管理策略在临时目录及模拟后端验证，未完成真实 Linux/systemd 验收。发行流程已支持四类；四种真实制品的升级、切换和回滚整体验收待完成。
+hub 的受管 systemd 启动参数不追加本地 Hook 控制用的 `-runtime-dir`；服务管理策略在临时目录及模拟后端验证，未完成真实 Linux/systemd 验收。发行流程已支持四类；macOS 原生制品升级、切换与回滚已通过专项验收，其他平台实机另行记录。
 
 ### agent 源码构建
 
@@ -247,7 +247,7 @@ make vet TYPE=agent
 
 本构建实际排除 Hub 服务端、节点管理路由、级联 Hub 装配，以及 HTTP Admin 认证、API 和前端。业务监听与 Admin 参数、配置均明确拒绝，包括 false；仅提供 global、agent、network-agent、hook、hooks、context 模板，初始化默认且仅支持 agent。Hook CLI、命令限制、有界退出、文件监视及私有 `runtime-dir` 控制端点继续可用，管理操作不增加公网 HTTP 入口。CA、WSS 和显式 `allow_insecure_ws` 仍在组网配置中设置；不通过本机 HTTPS 监听参数控制上游连接。
 
-普通 TCP/UDP 转发及临时分享仍须显式配置或调用 `agent` CLI，沿用既有授权和容量限制。纯转发用途可设置 `with_webhook: false`；此时不得配置 Hook 来源、执行、热加载或私有 Hook 控制字段，不能以空值或 false 静默忽略。四种真实构建已可从源码生成；发行矩阵已实现，四制品升级、切换、回滚验收仍另行推进。
+普通 TCP/UDP 转发及临时分享仍须显式配置或调用 `agent` CLI，沿用既有授权和容量限制。纯转发用途可设置 `with_webhook: false`；此时不得配置 Hook 来源、执行、热加载或私有 Hook 控制字段，不能以空值或 false 静默忽略。四种真实构建已可从源码生成；发行矩阵已实现，macOS 原生制品升级、切换与回滚已通过专项验收。
 
 ### 四类型发行归档
 
@@ -275,11 +275,11 @@ CI 与 Make 共用 `scripts/release.py`。CI 保留原有 15 个系统/架构组
 
 发布前必须完整收齐矩阵，缺失、空归档或异常名称均拒绝生成清单。`update-manifest.json` 继续使用 schemaVersion=1，仅含 15 个 full tar.gz；`update-manifest-v2.json` 使用 schemaVersion=2，含 60 个带 binaryType 的 tar.gz。两份清单分别签名，`checksums.txt` 覆盖归档、Windows ZIP、安装脚本和两份清单及签名。安装器与更新器的既有类型选择、成员路径和签名协议保持不变。
 
-已有 Release 不会被本地打包命令修改；只有 tag 发行流程才上传制品。当前本机验证不表示远端 CI 已通过或已发布，也不代替四类真实制品的升级、切换和回滚验收。
+已有 Release 不会被本地打包命令修改；只有 tag 发行流程才上传制品。当前本机验证不表示远端 CI 已通过或已发布，归档构建检查与原生制品升级验收分别记录。
 
 ### 显式切换构建类型
 
-以下协议已接入更新器，四种源码构建已可生成；目标 Release 须包含所选类型，四制品整体切换验收尚未完成。
+以下协议已接入更新器，四种源码构建已可生成；目标 Release 须包含所选类型，macOS 原生制品已完成下述切换与回滚验收。
 
 ```sh
 webhook update check --target /usr/local/bin/webhook --type hub
@@ -294,6 +294,18 @@ webhook update apply --target /usr/local/bin/webhook --type hub --force-type-cha
 跨类型切换还必须通过 `--service-args` 提供重启后实际服务启动参数的 JSON 字符串数组文件（不含可执行文件），例如 `hub-argv.json` 内容为 `["-c", "/etc/webhook/hub.yaml", "-shutdown-timeout", "30s"]`。该文件最多 64 KiB，必须且只能指定一次总配置路径，并与 `--migration-config` 指向同一文件；相对配置路径按提供的工作目录解析。当前仅接受配置路径和非负的 `shutdown-timeout` 覆盖项，其他参数须先移入总配置再切换，避免未经核对的 Hook、组网、Admin 等命令行覆盖项改变配置含义。此检查基于操作者提供的实际 argv，不自动发现外部服务管理器配置，也不证明所提交参数与外部服务状态一致。
 
 类型变更不会改写配置、工作目录或服务启动参数。更新状态记录前后类型；回滚核验备份的版本、类型和平台后恢复。历史无类型状态按 full 兼容，错误身份不会被恢复。回滚程序不会还原用户另行修改的配置或服务参数，重启前须恢复与原类型匹配的部署配置。
+
+### 原生真实制品验收
+
+```sh
+go test -tags releaseintegration ./internal/app -run '^TestRealReleaseUpdates$' -count=1
+```
+
+此专项需要 Go 和 Python 3，调用正式打包脚本，从同一源码生成 10.1.0 / 10.1.1 两组本机四类型归档；这些版本号仅用于临时测试，并非已发布版本，也不代表执行过历史发布二进制。所有替换目标、状态、配置和服务 argv 均在临时目录；测试不安装或启动系统服务、不启动 Hook 业务监听，不访问真实 GitHub 或生产配置。
+
+专项使用临时 Ed25519 密钥签名清单，通过仅允许指定路径的离线传输验证 CLI 在线更新；真实归档中的程序负责目标及候选身份查询。覆盖四类常规类型保持更新及回滚、四类新程序 `--self --target` 更新及 CLI 回滚、全部 12 个有向跨类型同版本切换与回滚，并验证缺少强制参数、缺少服务 argv、无效迁移配置时拒绝替换。切换不会改写配置或服务 argv。
+
+另外验证缺失 agent 制品不回退 full，坏签名不回退旧清单，坏归档哈希、真实二进制类型或版本不符均拒绝并保留目标；v2 清单 404 时，真实 full 归档可经 v1 清单升级，agent 不接受该 full 替代。现已在 macOS arm64 实际通过；Windows 测试程序仅编译通过，Linux/systemd 与 Windows 的本项实机验收仍须单独完成。CI 已加入 stable 工具链的原生专项，远端结果尚未观察。
 
 ### 从本地二进制更新
 

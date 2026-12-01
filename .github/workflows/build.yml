@@ -86,6 +86,10 @@ jobs:
       - name: Vet agent
         run: go vet -tags agent ./...
 
+      - name: Test real release upgrades
+        if: matrix.go-version == 'stable'
+        run: go test -tags releaseintegration ./internal/app -run '^TestRealReleaseUpdates$' -count=1
+
       - name: Test installers
         if: matrix.go-version == 'stable'
         run: python scripts/test-installers.py
