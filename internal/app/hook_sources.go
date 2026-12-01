@@ -16,6 +16,40 @@ import (
 	"github.com/xtulnx/webhook/internal/hook"
 )
 
+var (
+	responseHeaders  hook.ResponseHeaders
+	hooksFiles       hook.HooksFiles
+	hooksDirectories hook.HooksFiles
+
+	loadedHooksFromFiles = make(map[string]hook.Hooks)
+)
+
+func matchLoadedHook(id string) *hook.Hook {
+	loadedHooksMu.RLock()
+	defer loadedHooksMu.RUnlock()
+
+	for _, hooksInFile := range loadedHooksFromFiles {
+		if matched := hooksInFile.Match(id); matched != nil {
+			cloned := cloneHook(*matched)
+			return &cloned
+		}
+	}
+
+	return nil
+}
+
+func lenLoadedHooks() int {
+	loadedHooksMu.RLock()
+	defer loadedHooksMu.RUnlock()
+
+	sum := 0
+	for _, hooksInFile := range loadedHooksFromFiles {
+		sum += len(hooksInFile)
+	}
+
+	return sum
+}
+
 type hookLoadMetadata struct {
 	LoadedAt time.Time
 }

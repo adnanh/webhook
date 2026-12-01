@@ -32,7 +32,7 @@ func TestHTTPRouteGroups(t *testing.T) {
 		},
 	})
 	defer hub.Close()
-	handler := newNetworkHTTPHandler(hub)
+	handler := newNetworkHTTPHandler(hub, registerLocalHookRoutes)
 	for _, test := range []struct {
 		path   string
 		status int
@@ -59,6 +59,26 @@ func TestHTTPRouteGroups(t *testing.T) {
 				t.Fatalf("status %d, body %q; want status %d containing %q", w.Code, w.Body.String(), test.status, test.body)
 			}
 		})
+	}
+
+	// Hub routes and transport authentication also work without mounting a
+	// local Hook handler; the shared network router must not add one implicitly.
+	withoutLocal := newNetworkHTTPHandler(hub, nil)
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/hooks/missing", http.StatusNotFound},
+		{"/ingress/deploy", http.StatusServiceUnavailable},
+		{"/hooks/remote", http.StatusServiceUnavailable},
+		{network.ControlPath, http.StatusUnauthorized},
+		{network.DataPath, http.StatusUnauthorized},
+	} {
+		w := httptest.NewRecorder()
+		withoutLocal.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if w.Code != tc.code || tc.path == "/hooks/missing" && strings.Contains(w.Body.String(), "Hook not found.") {
+			t.Errorf("without local Hook %s: status %d body %q, want %d", tc.path, w.Code, w.Body.String(), tc.code)
+		}
 	}
 
 	code := hotpCode(currentAdminAuth.totpSecret, uint64(time.Now().Unix()/30), 6)

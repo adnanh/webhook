@@ -17,6 +17,7 @@ type roleRoutes struct {
 	hasHub             bool
 	registerManagement func(*mux.Router)
 	registerBusiness   func(*mux.Router)
+	registerLocalHooks func(*mux.Router)
 	wrapTransport      func(http.Handler) http.Handler
 }
 
@@ -42,7 +43,9 @@ func newHTTPHandler(role roleRoutes) http.Handler {
 	if role.registerBusiness != nil {
 		role.registerBusiness(r)
 	}
-	r.HandleFunc(makeRoutePattern(hooksURLPrefix), hookHandler)
+	if role.registerLocalHooks != nil {
+		role.registerLocalHooks(r)
+	}
 	if role.wrapTransport != nil {
 		return role.wrapTransport(r)
 	}

@@ -93,6 +93,7 @@ func TestGracefulShutdownAgentOnlyViaHub(t *testing.T) {
 	echo, cleanupEcho := buildHookecho(t)
 	defer cleanupEcho()
 	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
 	marker := filepath.Join(dir, "completed")
 	host, port := serverAddress(t)
 	base := "http://" + net.JoinHostPort(host, port)
@@ -108,7 +109,7 @@ func TestGracefulShutdownAgentOnlyViaHub(t *testing.T) {
 	defer killAndWait(hub)
 	waitForServerReady(t, net.JoinHostPort(host, port), http.DefaultClient)
 	hooksPath := filepath.Join(dir, "hooks.json")
-	data, _ := json.Marshal([]hook.Hook{{ID: "work", ExecuteCommand: echo, PassArgumentsToCommand: []hook.Argument{{Source: hook.SourceString, Name: "sleep=300ms"}, {Source: hook.SourceString, Name: "write=" + marker}}}})
+	data, _ := json.Marshal([]hook.Hook{{ID: "work", ExecuteCommand: echo, PassArgumentsToCommand: []hook.Argument{{Source: hook.SourceString, Name: "write=" + started}, {Source: hook.SourceString, Name: "sleep=300ms"}, {Source: hook.SourceString, Name: "write=" + marker}}}})
 	if err := os.WriteFile(hooksPath, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,22 @@ func TestGracefulShutdownAgentOnlyViaHub(t *testing.T) {
 	if !accepted {
 		t.Fatalf("agent not ready: %s", logs.String())
 	}
-	waitForBufferContains(t, logs, "executing", time.Second)
+	// The execution log precedes process creation. Wait for the business
+	// process itself so startup latency does not consume the shutdown budget.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if _, err := os.Stat(started); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("business command did not start: %s", logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("business command must still be in flight before shutdown: %v", err)
+	}
 	waitGracefulExit(t, agent)
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("agent lost accepted task: %v logs=%s", err, logs.String())

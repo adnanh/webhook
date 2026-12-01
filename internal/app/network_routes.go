@@ -12,9 +12,10 @@ import (
 	"github.com/xtulnx/webhook/internal/network"
 )
 
-func newNetworkHTTPHandler(hub *network.Hub) http.Handler {
+func newNetworkHTTPHandler(hub *network.Hub, localHooks func(*mux.Router)) http.Handler {
 	return newHTTPHandler(roleRoutes{
-		hasHub: hub != nil,
+		hasHub:             hub != nil,
+		registerLocalHooks: localHooks,
 		registerManagement: func(r *mux.Router) {
 			registerNetworkAdminRoutes(r, hub)
 		},
