@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,7 +49,7 @@ func TestUntrustedTLSHubReceivesNoCredentials(t *testing.T) {
 	requests := make(chan bool, 1)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests <- true }))
 	defer server.Close()
-	a, err := newAgent(validatedAgentConfig(t, &AgentConfig{Server: "wss" + strings.TrimPrefix(server.URL, "https"), ID: "node", Token: strings.Repeat("a", 64), MaxConnections: 1}))
+	a, err := newAgent(validatedAgentConfig(t, &AgentConfig{Server: "wss" + strings.TrimPrefix(server.URL, "https"), ID: "node", Token: strings.Repeat("a", 64), MaxConnections: 1, AllowInsecureWS: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +62,35 @@ func TestUntrustedTLSHubReceivesNoCredentials(t *testing.T) {
 		t.Fatal("credentials sent before TLS identity verification")
 	default:
 	}
+}
+
+func TestInsecureWSHostAliasConnection(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	hub := NewHub(validatedHubConfig(t, &HubConfig{Nodes: []NodePolicy{{ID: "node", Token: token}}}))
+	defer hub.Close()
+	server := httptest.NewServer(hub)
+	defer server.Close()
+	a, err := newAgent(validatedAgentConfig(t, &AgentConfig{
+		Server: "ws://host.docker.internal:9000", ID: "node", Token: token, AllowInsecureWS: true,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Resolve the Docker host alias locally without requiring Docker or external DNS.
+	a.dialer.Proxy = nil
+	a.dialer.NetDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr != "host.docker.internal:9000" {
+			return nil, fmt.Errorf("unexpected address %q", addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := a.openWebSocket(ctx, ControlPath, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
 }
 
 type zeroReader struct{}

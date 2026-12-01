@@ -79,6 +79,7 @@ type AgentConfig struct {
 	TokenEnv          string    `yaml:"token_env"`
 	TokenFile         string    `yaml:"token_file"`
 	CAFile            string    `yaml:"ca_file"`
+	AllowInsecureWS   bool      `yaml:"allow_insecure_ws"`
 	Services          []Service `yaml:"services"`
 	Forwards          []Forward `yaml:"forwards"`
 	AllowPublicListen bool      `yaml:"allow_public_listen"`
@@ -269,8 +270,11 @@ func validateAgent(cfg *AgentConfig, base string) error {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(cfg.Server, "#") {
 		return errors.New("server must be a ws:// or wss:// base URL without credentials, query, or fragment")
 	}
-	if u.Scheme != "wss" && (u.Scheme != "ws" || !isLoopbackHost(u.Hostname())) {
-		return errors.New("server must use wss:// (ws:// is allowed only for loopback)")
+	if u.Scheme != "ws" && u.Scheme != "wss" {
+		return errors.New("server must use ws:// or wss://")
+	}
+	if u.Scheme == "ws" && !isLoopbackHost(u.Hostname()) && !cfg.AllowInsecureWS {
+		return errors.New("server must use wss:// (non-loopback ws:// requires allow_insecure_ws: true or --allow-insecure-ws for trusted networks)")
 	}
 	cfg.Server = strings.TrimRight(cfg.Server, "/")
 	token, err := resolveToken(base, cfg.Token, cfg.TokenEnv, cfg.TokenFile)

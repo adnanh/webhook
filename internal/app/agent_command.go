@@ -32,6 +32,7 @@ func runAgentCommand(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&cfg.TokenEnv, "token-env", "", "保存节点令牌的环境变量名称")
 	flags.StringVar(&cfg.TokenFile, "token-file", "", "保存节点令牌的文件路径")
 	flags.StringVar(&cfg.CAFile, "ca-file", "", "私有 CA 证书路径（可选）")
+	flags.BoolVar(&cfg.AllowInsecureWS, "allow-insecure-ws", false, "允许通过明文 ws:// 连接非回环 Hub，仅用于可信网络（如 Docker 到宿主机）")
 	flags.IntVar(&cfg.MaxConnections, "max-connections", 8, "最大并发隧道数")
 	lifetime := flags.Duration("duration", time.Hour, "到达指定时长后退出，必须大于 0（例如 30m、1h）")
 	connect := flags.String("connect", "", "通过标准输入输出连接已授权的 节点/服务，不监听本地端口")

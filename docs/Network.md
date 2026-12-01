@@ -29,6 +29,47 @@ webhook -c agent-integrated.yaml
 
 需要本机也能调用 hooks 时，可以不设置 `webhook_only_via_hub`，并用 `-ip 127.0.0.1` 将 HTTP 服务限制在回环地址。此时 Agent 默认仍通过进程内入口调用同进程 webhook，因此本地监听器可以独立使用 HTTP、HTTPS 或 Unix socket。单独运行 webhook 与 Agent 时，也可以由 Agent 的 `services[].target` 指向已有的 webhook TCP 服务。
 
+## Docker Agent 连接宿主机 Hub
+
+容器中的 `127.0.0.1` 指向容器自身。Hub 在宿主机提供普通 HTTP 9000 端口时，Agent 可显式允许通过可信容器网络使用明文 WS，无需给 Hub 启用 HTTPS。
+
+宿主机 Hub 应监听容器可达的地址，例如 `webhook -network-config hub.yaml -ip 0.0.0.0 -port 9000`，且不启用 `secure`。防火墙按需仅允许容器网络访问；`0.0.0.0` 会监听所有 IPv4 网卡。
+
+容器中的独立组网配置 `agent.yaml`：
+
+```yaml
+mode: agent
+agent:
+  server: ws://host.docker.internal:9000
+  allow_insecure_ws: true
+  id: edge
+  token_env: WEBHOOK_NODE_TOKEN
+  with_webhook: true
+  webhook_only_via_hub: true
+```
+
+节点 ID 和令牌须与 Hub 中的授权一致。使用总配置时，把 `agent.yaml` 的内容放入 `network:` 下，或通过 `network-config` 引用，然后重启 Agent。
+
+Docker Desktop 通常提供 `host.docker.internal`。Linux Docker Engine 如未提供该名称，可在现有 Compose 的 Agent 服务下增加：
+
+```yaml
+services:
+  agent:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+```
+
+对应 `docker run` 参数为 `--add-host=host.docker.internal:host-gateway`；也可将 `server` 中的主机名替换为容器可达的宿主机网关 IP。仅修改 Agent 地址不能使只监听宿主机回环地址的 Hub 对容器可达。
+
+临时 Agent 同样支持：
+
+```sh
+webhook agent --server ws://host.docker.internal:9000 \
+  --allow-insecure-ws --id edge --token-env WEBHOOK_NODE_TOKEN
+```
+
+`allow_insecure_ws` 仅放宽 Agent 的地址校验，仍执行节点令牌和双向 HMAC 认证；它不启用或关闭 Hub 的 TLS，不改变访问授权。控制与数据连接均使用同一个 `server`。通过公网或其他不可信网络连接时使用 WSS。
+
 ## 可选：三节点 TCP 转发示例
 
 示例文件位于 [docs/examples/network/](examples/network/)：
@@ -170,9 +211,9 @@ Hub 的 `nodes[].services` 声明该节点允许发布的服务名，`nodes[].al
 
 Agent 的转发监听地址默认必须是 loopback。只有明确需要让其他设备访问该转发端口时，才设置 `allow_public_listen: true` 并在 Agent 所在机器上配置防火墙。Hub 会按节点令牌和访问列表校验每条连接。令牌至少 32 个字符，更换令牌后重启对应节点与 Hub。
 
-Hub 与 Agent 共用每个节点独立的令牌，双向验证：Agent 为每条连接生成随机 nonce，并提交绑定节点、端点、角色、目标和会话的 HMAC；Hub 验证后，在 WebSocket 握手中返回另一种 HMAC，Agent 验证成功后才上报 hook 清单或转发数据。令牌原文不会在握手中发送。连接仍必须使用 TLS 校验证书和主机名，防止中间人转发或篡改数据；应用层证明不能代替 TLS。更换令牌后重启 Hub 和对应 Agent。
+Hub 与 Agent 共用每个节点独立的令牌，双向验证：Agent 为每条连接生成随机 nonce，并提交绑定节点、端点、角色、目标和会话的 HMAC；Hub 验证后，在 WebSocket 握手中返回另一种 HMAC，Agent 验证成功后才上报 hook 清单或转发数据。令牌原文不会在握手中发送。跨不可信网络连接应使用 TLS 校验证书和主机名，防止中间人转发或篡改数据；应用层证明不能代替 TLS。更换令牌后重启 Hub 和对应 Agent。
 
-Agent 的 `server` 必须是 `wss://` 地址；仅本机测试允许 `ws://127.0.0.1` 或 `ws://localhost`。使用私有 CA 时，可在 Agent 配置中设置 `ca_file`，不要关闭 TLS 证书验证。若在 Hub 前使用 Nginx 终止 TLS，先让 Hub 只监听本机 HTTP：
+Agent 的 `server` 默认要求 `wss://`；回环地址允许 `ws://`。Docker 容器访问宿主机等可信网络场景，可在 Agent 显式设置 `allow_insecure_ws: true`（临时命令使用 `--allow-insecure-ws`），允许非回环地址使用明文 WS。此选项默认关闭，不会跳过 WSS 的证书校验；明文连接不提供流量保密，公网连接应继续使用 WSS。配置示例见 [Docker Agent 连接宿主机 Hub](#docker-agent-连接宿主机-hub)。使用私有 CA 时，可在 Agent 配置中设置 `ca_file`，不要关闭 TLS 证书验证。若在 Hub 前使用 Nginx 终止 TLS，先让 Hub 只监听本机 HTTP：
 
 ```sh
 webhook -network-config hub.yaml -ip 127.0.0.1 -port 9000 \
@@ -297,7 +338,7 @@ Hub 的每个 `nodes[]` 以及 Agent 都支持以下任意一种配置，不能�
 
 安全设计参考 [frp TLS 文档](https://gofrp.org/en/docs/features/common/network/network-tls/)关于验证对端身份的要求和[访问者独立密钥](https://gofrp.org/en/docs/reference/visitor/)的授权用途。本实现保留 TLS 1.2 及以上、可信 CA/主机名验证、每节点独立令牌、每条控制/数据连接的双向 HMAC 校验。没有跳过证书校验的选项。私有 CA 使用 `ca_file`；Nginx 终止 TLS 时，Nginx 及其到 Hub 的链路均属于可信边界，建议仅在同机回环地址转发。
 
-握手 nonce 带时间戳和 192 位随机数，签名绑定节点、端点、角色、目标及会话；Hub 拒绝超出正负 60 秒的时间戳和重复 nonce。已认证 nonce 使用有界缓存，达到 65536 条且尚未过期时拒绝新握手；缓存保留至该时间戳有效期结束（最多约 121 秒）。两端应同步系统时钟，升级此认证版本需要同时更新 Hub 和 Agent。抓到握手不能直接恢复随机令牌，但弱口令仍可能被离线猜测，因此不能用人工短密码。证书验证发生在发送 HTTP 认证头之前；未经信任的假 Hub 无法获得该证明。HMAC 不能替代 TLS，也不提供对 Hub 的端到端保密。
+握手 nonce 带时间戳和 192 位随机数，签名绑定节点、端点、角色、目标及会话；Hub 拒绝超出正负 60 秒的时间戳和重复 nonce。已认证 nonce 使用有界缓存，达到 65536 条且尚未过期时拒绝新握手；缓存保留至该时间戳有效期结束（最多约 121 秒）。两端应同步系统时钟，升级此认证版本需要同时更新 Hub 和 Agent。抓到握手不能直接恢复随机令牌，但弱口令仍可能被离线猜测，因此不能用人工短密码。使用 WSS 时，证书验证发生在发送 HTTP 认证头之前；未经信任的假 Hub 无法获得该证明。HMAC 不能替代 TLS，也不提供对 Hub 的端到端保密。
 
 暂不增加两个 Agent 之间的二次子密码：当前每个节点独立准入，Hub 的 `allow` 明确授权谁可访问哪个普通服务，webhook 则由 `hook_routes` 与 hook 自身认证控制。这里信任 Hub；若业务要求 Hub 也不能读写数据，应在目标服务使用 SSH/HTTPS 等端到端协议。增加一个由 Hub 校验的子密码无法满足这一要求。
 

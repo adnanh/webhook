@@ -25,6 +25,21 @@ import (
 	"github.com/xtulnx/webhook/internal/network"
 )
 
+func TestTemporaryAgentAllowInsecureWS(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		args := []string{"--server", "ws://host.docker.internal:9000", "--id", "node", "--token", "short"}
+		want := "non-loopback ws:// requires"
+		if allow {
+			args = append(args, "--allow-insecure-ws")
+			want = "token must contain at least 32 characters"
+		}
+		var stderr bytes.Buffer
+		if code := runAgentCommand(args, io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), want) {
+			t.Fatalf("allow=%v: exit %d, stderr=%s", allow, code, &stderr)
+		}
+	}
+}
+
 func TestTemporaryShares(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "app.war")

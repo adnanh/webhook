@@ -1,7 +1,8 @@
 # 独立组网文件：全局配置通过 network-config 引用；完整服务请选择 global agent 组合。
 mode: agent
 agent:
-  server: ws://127.0.0.1:9000 # 本机联调；远程必须改为 wss://真实Hub地址（保留代理子路径）。
+  server: ws://127.0.0.1:9000 # 远程默认使用 wss://；容器访问宿主机参见 allow_insecure_ws。
+  # allow_insecure_ws: true # 仅可信网络：允许 ws://host.docker.internal:9000 等非回环地址，流量不加密。
   # transport_prefix: /agent/v1 # 与 Hub 的 transport_prefix 一致。
   id: edge                  # 需与 Hub 已授权节点 ID 一致，不会自动注册未知节点。
   token_env: WEBHOOK_NODE_TOKEN

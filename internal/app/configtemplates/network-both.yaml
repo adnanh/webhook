@@ -16,6 +16,7 @@ hub:
       allow_ips: [127.0.0.1/32, "::1/128"]
 agent:
   server: ws://127.0.0.1:9000 # 上游 Hub；本机级联模板服务监听 9001，避免连到自身。
+  # allow_insecure_ws: true # 仅可信网络：允许非回环地址使用明文 WS，例如 Docker 到宿主机。
   # transport_prefix: /agent/v1  # 与上游 Hub 一致。
   id: relay                  # 上游 Hub 必须授权 relay，允许发布 webhook。
   token_env: WEBHOOK_UPSTREAM_TOKEN # 上游单独令牌，不复用下游令牌。
