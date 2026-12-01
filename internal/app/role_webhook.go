@@ -42,5 +42,5 @@ func (webhookServiceRole) prepare() error                              { return 
 func (webhookServiceRole) runAgent(context.Context, *http.Server) bool { return false }
 func (webhookServiceRole) close()                                      {}
 func (webhookServiceRole) handler() (http.Handler, error) {
-	return newHTTPHandler(roleRoutes{registerLocalHooks: registerLocalHookRoutes}), nil
+	return newHTTPHandler(roleRoutes{registerLocalHooks: registerLocalHookRoutes, registerHookManagement: registerAdminHookRoutes}), nil
 }

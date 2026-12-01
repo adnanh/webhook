@@ -80,7 +80,7 @@ func (r *networkServiceRole) handler() (http.Handler, error) {
 		}
 		r.hub = network.NewHub(r.config.Hub)
 	}
-	return newNetworkHTTPHandler(r.hub, registerLocalHookRoutes), nil
+	return newNetworkHTTPHandler(r.hub, registerLocalHookRoutes, registerAdminHookRoutes), nil
 }
 
 // runAgent keeps the transport alive until the common shutdown path has

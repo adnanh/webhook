@@ -14,11 +14,12 @@ import (
 // router to their implementations. Transport authentication remains outside
 // the common HTTP access-control middleware.
 type roleRoutes struct {
-	hasHub             bool
-	registerManagement func(*mux.Router)
-	registerBusiness   func(*mux.Router)
-	registerLocalHooks func(*mux.Router)
-	wrapTransport      func(http.Handler) http.Handler
+	hasHub                 bool
+	registerManagement     func(*mux.Router)
+	registerBusiness       func(*mux.Router)
+	registerLocalHooks     func(*mux.Router)
+	registerHookManagement func(*mux.Router)
+	wrapTransport          func(http.Handler) http.Handler
 }
 
 func newHTTPHandler(role roleRoutes) http.Handler {
@@ -35,7 +36,7 @@ func newHTTPHandler(role roleRoutes) http.Handler {
 	}
 
 	registerServiceRoutes(r, role.hasHub)
-	registerAdminRoutes(r, role.hasHub)
+	registerAdminRoutes(r, role.hasHub, role.registerHookManagement)
 	if role.registerManagement != nil {
 		role.registerManagement(r)
 	}

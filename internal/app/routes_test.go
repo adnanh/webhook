@@ -76,3 +76,50 @@ func TestHTTPRoutesWithoutLocalHooks(t *testing.T) {
 		})
 	}
 }
+
+func TestAdminRoutesWithoutHookManagement(t *testing.T) {
+	restore := setupAdminTestState(t)
+	defer restore()
+	savedWhitelist, savedBlacklist := parsedAccessWhitelist, parsedAccessBlacklist
+	defer func() { parsedAccessWhitelist, parsedAccessBlacklist = savedWhitelist, savedBlacklist }()
+	parsedAccessWhitelist, parsedAccessBlacklist = nil, nil
+	*adminEnabled = true
+	cookie := loginCookieForTest(t)
+	for _, mounted := range []bool{false, true} {
+		role := roleRoutes{hasHub: true}
+		if mounted {
+			role.registerHookManagement = registerAdminHookRoutes
+		}
+		handler := newHTTPHandler(role)
+		for _, authenticated := range []bool{false, true} {
+			for _, tc := range []struct {
+				method, path string
+				validCode    int
+			}{
+				{http.MethodGet, "/api/config", http.StatusOK},
+				{http.MethodPost, "/api/hooks", http.StatusBadRequest},
+				{http.MethodPut, "/api/hooks", http.StatusBadRequest},
+				{http.MethodDelete, "/api/hooks", http.StatusBadRequest},
+				{http.MethodGet, "/api/status", http.StatusOK},
+				{http.MethodGet, "/api/update/status", http.StatusOK},
+			} {
+				req := httptest.NewRequest(tc.method, "/admin"+tc.path, strings.NewReader("{}"))
+				if authenticated {
+					req.AddCookie(cookie)
+				}
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, req)
+				want := tc.validCode
+				if !authenticated {
+					want = http.StatusUnauthorized
+				}
+				if !mounted && (tc.path == "/api/config" || tc.path == "/api/hooks") {
+					want = http.StatusNotFound
+				}
+				if w.Code != want {
+					t.Errorf("mounted=%v authenticated=%v %s %s: status=%d body=%q want=%d", mounted, authenticated, tc.method, tc.path, w.Code, w.Body.String(), want)
+				}
+			}
+		}
+	}
+}

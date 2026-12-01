@@ -32,7 +32,7 @@ func TestHTTPRouteGroups(t *testing.T) {
 		},
 	})
 	defer hub.Close()
-	handler := newNetworkHTTPHandler(hub, registerLocalHookRoutes)
+	handler := newNetworkHTTPHandler(hub, registerLocalHookRoutes, registerAdminHookRoutes)
 	for _, test := range []struct {
 		path   string
 		status int
@@ -63,7 +63,7 @@ func TestHTTPRouteGroups(t *testing.T) {
 
 	// Hub routes and transport authentication also work without mounting a
 	// local Hook handler; the shared network router must not add one implicitly.
-	withoutLocal := newNetworkHTTPHandler(hub, nil)
+	withoutLocal := newNetworkHTTPHandler(hub, nil, nil)
 	for _, tc := range []struct {
 		path string
 		code int
