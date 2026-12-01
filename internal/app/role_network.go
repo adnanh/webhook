@@ -41,6 +41,10 @@ type networkServiceRole struct {
 	cancel context.CancelFunc
 }
 
+func (r *networkServiceRole) hooks() serviceHooks {
+	return localHookRuntime{required: r.usesLocalHooks()}
+}
+
 func (r *networkServiceRole) usesLocalHooks() bool {
 	return r.config == nil || r.config.Agent != nil && r.config.Agent.WithWebhook
 }

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -173,9 +172,8 @@ func Main(buildVersion, manifestPublicKey string) {
 		*verbose = true
 	}
 
-	if len(hooksFiles) == 0 && len(hooksDirectories) == 0 && role.usesLocalHooks() {
-		hooksFiles = append(hooksFiles, "hooks.json")
-	}
+	hookRuntime := role.hooks()
+	hookRuntime.defaultSources()
 
 	if err := initAdmin(); err != nil {
 		fmt.Println("error:", err)
@@ -269,10 +267,10 @@ func Main(buildVersion, manifestPublicKey string) {
 	log.Println("version " + version + " starting")
 
 	// set os signal watcher
-	stopContext, stopSignals := setupSignals()
+	stopContext, stopSignals := setupSignals(hookRuntime.reload)
 	defer stopSignals()
 
-	if err := initializeHookSources(); err != nil {
+	if err := hookRuntime.load(); err != nil {
 		log.Printf("error initializing hooks sources: %v", err)
 		// The listener and PID file are acquired before hooks are loaded (after
 		// dropping privileges). os.Exit skips defers, so release them explicitly.
@@ -285,28 +283,12 @@ func Main(buildVersion, manifestPublicKey string) {
 		os.Exit(1)
 	}
 
-	stopControl, err := startRuntimeControl()
+	stopHooks, err := hookRuntime.start()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "runtime control:", err)
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	defer stopControl()
-
-	if !*verbose && !*noPanic && len(hooksDirectories) == 0 && lenLoadedHooks() == 0 && role.usesLocalHooks() {
-		log.SetOutput(os.Stdout)
-		log.Fatalln("couldn't load any hooks from file!\naborting webhook execution since the -verbose flag is set to false.\nIf, for some reason, you want webhook to start without the hooks, either use -verbose flag, or -nopanic")
-	}
-
-	if *hotReload || len(hooksDirectories) != 0 {
-		if err := startHookWatcher(); err != nil {
-			log.Fatal("error creating hooks watcher: ", err)
-		}
-		defer watcher.Close()
-		go watchForFileChange()
-	}
-
-	// Clean up input
-	*httpMethods = strings.ToUpper(strings.ReplaceAll(*httpMethods, " ", ""))
+	defer stopHooks()
 
 	handler, err := role.handler()
 	if err != nil {

@@ -10,7 +10,7 @@ import (
 	"syscall"
 )
 
-func setupSignals() (context.Context, func()) {
+func setupSignals(reloadHooks func()) (context.Context, func()) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	reload := make(chan os.Signal, 1)
 	signal.Notify(reload, syscall.SIGUSR1, syscall.SIGHUP)
@@ -21,7 +21,9 @@ func setupSignals() (context.Context, func()) {
 				return
 			case sig := <-reload:
 				log.Printf("caught %s signal; reloading hooks", sig)
-				reloadAllHooks()
+				if reloadHooks != nil {
+					reloadHooks()
+				}
 			}
 		}
 	}()

@@ -35,6 +35,8 @@ func loadServiceRole() (serviceRole, error) {
 
 type webhookServiceRole struct{}
 
+func (webhookServiceRole) hooks() serviceHooks { return localHookRuntime{required: true} }
+
 func (webhookServiceRole) usesLocalHooks() bool                        { return true }
 func (webhookServiceRole) onlyViaHub() bool                            { return false }
 func (webhookServiceRole) standalone() func(context.Context) error     { return nil }
