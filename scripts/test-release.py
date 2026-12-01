@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,10 @@ class ReleaseTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="release-tests-", dir=ROOT / "build")
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
+        scripts = self.work / "scripts"
+        scripts.mkdir()
+        for name in ("release.py", "install.sh", "install.ps1", "install.cmd"):
+            shutil.copyfile(ROOT / "scripts" / name, scripts / name)
         self.output = self.work / "output"
         self.calls = self.work / "calls.jsonl"
         tools = self.work / "tools"
@@ -99,37 +104,75 @@ if args[:2] == ["release", "upload"]:
         self.assert_success(self.run_step("Publish complete GitHub release"))
         self.assertEqual(self.gh_calls()[-1][1], "edit")
 
-    def test_dual_manifests_keep_legacy_full_assets(self):
-        import shutil
-        shutil.copytree(ROOT / "scripts", self.work / "scripts")
+    def release_archives(self):
         dist = self.work / "dist"
         for path in dist.iterdir():
             path.unlink()
         platforms = {"darwin": "amd64 arm64", "freebsd": "386 amd64 arm64",
                      "linux": "386 amd64 arm arm64", "openbsd": "386 amd64 arm64",
                      "windows": "386 amd64 arm64"}
-        for goos, arches in platforms.items():
-            for arch in arches.split():
-                (dist / f"webhook-{goos}-{arch}.tar.gz").write_bytes(b"archive")
-                if goos == "windows":
-                    (dist / f"webhook-{goos}-{arch}.zip").write_bytes(b"zip")
+        for kind in ("full", "webhook", "hub", "agent"):
+            for goos, arches in platforms.items():
+                for arch in arches.split():
+                    stem = "webhook-" + (kind + "-" if kind != "full" else "") + goos + "-" + arch
+                    (dist / (stem + ".tar.gz")).write_bytes(stem.encode())
+                    if goos == "windows":
+                        (dist / (stem + ".zip")).write_bytes(("zip:" + stem).encode())
+        return dist
+
+    def test_dual_manifests_keep_legacy_full_assets(self):
+        dist = self.release_archives()
         self.assert_success(self.run_step("Generate update manifest and stage installers", GH_REPO="fixtures/webhook", RELEASE_COMMIT="abc123"))
         legacy = json.loads((dist / "update-manifest.json").read_text())
         typed = json.loads((dist / "update-manifest-v2.json").read_text())
         self.assertEqual(legacy["schemaVersion"], 1)
         self.assertEqual(typed["schemaVersion"], 2)
         self.assertEqual(len(legacy["assets"]), 15)
+        self.assertEqual(len(typed["assets"]), 60)
         self.assertEqual(typed["version"], legacy["version"])
-        self.assertEqual(typed["assets"], [dict(asset, binaryType="full") for asset in legacy["assets"]])
+        full = [asset for asset in typed["assets"] if asset["binaryType"] == "full"]
+        self.assertEqual(full, [dict(asset, binaryType="full") for asset in legacy["assets"]])
+        for kind in ("full", "webhook", "hub", "agent"):
+            self.assertEqual(sum(asset["binaryType"] == kind for asset in typed["assets"]), 15)
         for asset in legacy["assets"]:
             self.assertNotIn("binaryType", asset)
+        for asset in typed["assets"]:
+            stem = "webhook-" + (asset["binaryType"] + "-" if asset["binaryType"] != "full" else "")
+            self.assertEqual(asset["name"], stem + asset["os"] + "-" + asset["arch"] + ".tar.gz")
             self.assertEqual(asset["sha256"], hashlib.sha256((dist / asset["name"]).read_bytes()).hexdigest())
+            self.assertEqual(asset["size"], (dist / asset["name"]).stat().st_size)
+
+    def test_incomplete_or_unexpected_matrix_is_rejected(self):
+        for scenario in ("missing-role", "missing-zip", "extra", "empty", "invalid-platform"):
+            with self.subTest(scenario=scenario):
+                dist = self.release_archives()
+                if scenario == "missing-role":
+                    (dist / "webhook-agent-linux-amd64.tar.gz").unlink()
+                elif scenario == "missing-zip":
+                    (dist / "webhook-hub-windows-arm64.zip").unlink()
+                elif scenario == "extra":
+                    (dist / "webhook-unknown-linux-amd64.tar.gz").write_bytes(b"unexpected")
+                elif scenario == "empty":
+                    (dist / "webhook-webhook-linux-amd64.tar.gz").write_bytes(b"")
+                else:
+                    (dist / "webhook-hub-linux-amd64.tar.gz").rename(dist / "webhook-hub-linux-unknown.tar.gz")
+                result = self.run_step("Generate update manifest and stage installers", GH_REPO="fixtures/webhook", RELEASE_COMMIT="abc123")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((dist / "update-manifest-v2.json").exists())
 
     def test_invalid_versions_rejected(self):
         for value in ("latest", "v1.0", "v1.0.0\nversion=bad", "$(exit 0)", "v1.0.0;exit 0"):
             with self.subTest(value=value):
                 result = self.run_step("Validate and normalize version", REQUESTED_VERSION=value)
                 self.assertNotEqual(result.returncode, 0)
+
+    def test_dual_manifests_require_full_assets(self):
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/release.py"),
+                                 "manifest", "--output", str(self.work / "dist"),
+                                 "--types", "hub", "--version", "v1.0.0", "--commit", "fixture",
+                                 "--repository", "fixtures/webhook"], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("require full assets", result.stderr)
 
     def test_stable_release_explicitly_becomes_latest(self):
         self.assert_success(self.run_step("Publish complete GitHub release"))

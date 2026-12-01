@@ -52,7 +52,7 @@ WEBHOOK_VERSION=v1.0.0 WEBHOOK_INSTALL_DIR="$HOME/.local/bin" sh install.sh
 
 脚本先识别已有程序的身份并保持构建类型，再将 latest 解析为固定 tag，再下载对应归档及 checksums.txt，强制核验 SHA256，运行新程序确认类型、平台和版本，最后替换目标。下载、校验、解压或版本检查失败时保留原文件。Unix 使用同目录临时文件和重命名，可替换正在运行的二进制；Windows 更新前需停止占用 webhook.exe 的服务或进程。
 
-当前发行产物仍只有 full；源码已支持 full、webhook、hub、agent 四种真实构建，完整发行矩阵尚待实施。其他类型的选择与保持此前已用模拟制品测试。已有安装不允许通过脚本直接变更类型；跨类型请使用下文带迁移配置检查的 `update apply --type ... --force-type-change`。脚本拒绝身份未知的已有文件及符号链接目标，并与内置更新器共用 `<目标>.update.lock`。Windows PowerShell 5.1 和 PowerShell 7 的离线安装测试已通过，覆盖身份、类型保持、旧版兼容、目标锁及文件占用失败后的恢复；测试中的用户 PATH 写入已隔离为内存状态，不修改注册表。该安装验收不代表四种真实制品的升级验收，也不代表生产服务已完成实机验收。
+源码及发行流程已支持 full、webhook、hub、agent 四类。本次改动不会自动为已有 Release 补齐制品，安装前应确认所选版本包含目标类型。其他类型的选择与保持此前已用模拟制品测试。已有安装不允许通过脚本直接变更类型；跨类型请使用下文带迁移配置检查的 `update apply --type ... --force-type-change`。脚本拒绝身份未知的已有文件及符号链接目标，并与内置更新器共用 `<目标>.update.lock`。Windows PowerShell 5.1 和 PowerShell 7 的离线安装测试已通过，覆盖身份、类型保持、旧版兼容、目标锁及文件占用失败后的恢复；测试中的用户 PATH 写入已隔离为内存状态，不修改注册表。该安装验收不代表四种真实制品的升级验收，也不代表生产服务已完成实机验收。
 
 安装脚本只替换指定目录下的程序，不修改服务配置，也不自动重启服务。更新已有安装时，`WEBHOOK_INSTALL_DIR` / `-InstallDir` 应指向原安装目录；安装后手动重启服务。需要更新状态和回滚记录时，使用下文内置 `webhook update` 命令。
 
@@ -67,7 +67,7 @@ webhook -version
 
 `-build-info`（也接受 `--build-info`）输出单个 JSON 对象，然后退出，不加载 Hook、不监听端口、不创建 PID 或运行控制资源。JSON 字段为：`schemaVersion`（当前 1）、`product`（webhook）、`version`、`binaryType`（full、webhook、hub 或 agent，取决于构建）、`os`、`arch` 和 `repository`。查询在服务参数校验前执行，但显式提供的总配置仍须可读取和解析；更新器应单独调用该参数。它不能与 `-version` 或 `-list-cipher-suites` 同时使用。
 
-两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。默认构建身份为 full；使用 `-tags webhook` 或 `make build TYPE=webhook` 生成实际裁剪的 webhook 构建，身份为 webhook。类型由编译选择，不提供修改类型的运行参数。hub 使用 `-tags hub` 或 `make build TYPE=hub`；agent 使用 `-tags agent` 或 `make build TYPE=agent`。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询、类型化清单和显式类型变更协议；安装脚本也已接入类型选择与保持；四种构建尚未全部完成，当前发行产物只有 full。
+两个程序入口均支持该查询，版本来自现有 main.version 构建注入。原有 `-version` 的 `webhook version X.Y.Z` 文本格式保持不变。默认构建身份为 full；使用 `-tags webhook` 或 `make build TYPE=webhook` 生成实际裁剪的 webhook 构建，身份为 webhook。类型由编译选择，不提供修改类型的运行参数。hub 使用 `-tags hub` 或 `make build TYPE=hub`；agent 使用 `-tags agent` 或 `make build TYPE=agent`。身份用于后续制品选择与核对，不代替签名与哈希验证；更新器已接入该查询、类型化清单和显式类型变更协议；安装脚本也已接入类型选择与保持；四种源码构建与发行矩阵已完成，四类真实制品的升级/切换/回滚整体验收仍单独记录。
 
 ## 历史版本迁移
 
@@ -183,7 +183,7 @@ webhook update rollback --state-dir /var/lib/webhook/update
 
 更新探测优先执行 `-build-info`，要求 schemaVersion=1、产品为 webhook、类型属于 full/webhook/hub/agent，并校验版本、仓库格式及当前系统/架构。只有探测以退出码 2 明确报告 `flag provided but not defined: -build-info` 且 stdout 为空时，才回退到 `-version`；旧版必须报告有效的 `webhook version ...`，按 full 兼容。旧版无法提供结构化平台信息，因此以可在本机执行为兼容前提，不宣称完成了平台身份核验。损坏 JSON、不支持的身份版本、未知产品或类型、平台不符及其他执行错误不会回退。每个程序的探测预算为 5 秒，stdout/stderr 各最多保留 64 KiB，进程退出或取消后的管道等待最多额外 1 秒。
 
-在线检查和应用默认读取被替换程序的真实版本与类型，`check --target` 也适用。默认保持类型，缺少对应系统/架构/类型的产物即失败，不回退为 full。新客户端优先读取 `update-manifest-v2.json`（schemaVersion=2，每项明确 `binaryType`）；仅该文件返回 HTTP 404 时读取旧 `update-manifest.json`（schemaVersion=1，仅 full）。格式错误、签名错误及其他 HTTP 错误不会降级。两个清单分别使用同名 `.sig` 签名；发行流程保留原 full 归档名和旧清单，兼容历史更新器。候选程序的版本须与清单精确匹配（允许 v 前缀差异），类型也须匹配所选制品。备份状态的原版本和类型来自被替换程序。当前发行流程仍只生成 full 产物。
+在线检查和应用默认读取被替换程序的真实版本与类型，`check --target` 也适用。默认保持类型，缺少对应系统/架构/类型的产物即失败，不回退为 full。新客户端优先读取 `update-manifest-v2.json`（schemaVersion=2，每项明确 `binaryType`）；仅该文件返回 HTTP 404 时读取旧 `update-manifest.json`（schemaVersion=1，仅 full）。格式错误、签名错误及其他 HTTP 错误不会降级。两个清单分别使用同名 `.sig` 签名；发行流程保留原 full 归档名和旧清单，兼容历史更新器。候选程序的版本须与清单精确匹配（允许 v 前缀差异），类型也须匹配所选制品。备份状态的原版本和类型来自被替换程序。发行流程保留 full 原名与 v1 清单，v2 清单包含四类 tar.gz；Windows ZIP 的校验和单独发布。
 
 应用/回滚不会自动重启已运行服务，之后执行对应服务管理命令，例如 `sudo systemctl restart webhook`。Windows 文件替换采用平台专用流程，仍需确认服务重启成功。在线应用、本地应用和回滚共用目标目录下的 `<目标>.update.lock` 与状态目录下的 `.webhook-update.lock`，并发操作直接报错。不同目标应使用不同状态目录。进程异常退出可能残留锁；确认没有更新进程后可删除报错中给出的锁文件。安装脚本也使用同一个目标锁，不写入内置更新器的状态目录。
 
@@ -215,7 +215,7 @@ make vet TYPE=webhook
 
 纯 webhook 不注册 `-network-config`；总配置和本地 Hook 管理命令拒绝 `network` / `network-config` 字段，`agent` 命令和组网模板明确报错。帮助、模板目录及嵌入的参考配置随构建裁剪，Admin 不注册节点管理接口，组网传输和分享路径返回 404。`config init` 仅支持 global，模板保留 global、hook、hooks、context、admin、tls。现有 full 的配置、路由和组网能力保持兼容。
 
-当前 `make release` 仍只生成 full，传入其他 TYPE 会拒绝执行；四类型发行矩阵及真实制品升级/切换/回滚整体验收尚未完成。macOS 的运行验证与 Linux/Windows 交叉编译分别记录，不将交叉编译称为目标平台实机验收。
+`make release` 默认仍只打包 full；可指定 TYPE，或用 `make release-all` 打包四类。发行矩阵已实现，四类真实制品升级/切换/回滚整体验收尚未完成。macOS 的运行验证与 Linux/Windows 交叉编译分别记录，不将交叉编译称为目标平台实机验收。
 
 ### hub 源码构建
 
@@ -231,7 +231,7 @@ hub 构建只装配 Hub，必须提供纯 hub 的内联 `network` 或独立 `-ne
 
 本构建不注册本地 Hook、执行参数及 `runtime-dir`，总配置出现这些字段即拒绝，包括空列表或 false；`hooks`、`agent` 命令及 agent/both/hook/context 模板均拒绝。模板目录提供 global、hub、network-hub、admin、tls；`config init` 默认且仅支持 hub，不生成 Hook 文件。启动前须填写节点凭据与公开路由。Hub Admin 使用独立页面，只提供登录、状态、节点清单和更新检查，不提供本地 Hook 读取或写入 API。Admin 默认关闭，启用仍须配置独立密钥。
 
-hub 的受管 systemd 启动参数不追加本地 Hook 控制用的 `-runtime-dir`；服务管理策略在临时目录及模拟后端验证，未完成真实 Linux/systemd 验收。当前发行流程仍只生成 full；四种真实制品的升级、切换和回滚整体验收待完成。
+hub 的受管 systemd 启动参数不追加本地 Hook 控制用的 `-runtime-dir`；服务管理策略在临时目录及模拟后端验证，未完成真实 Linux/systemd 验收。发行流程已支持四类；四种真实制品的升级、切换和回滚整体验收待完成。
 
 ### agent 源码构建
 
@@ -247,11 +247,39 @@ make vet TYPE=agent
 
 本构建实际排除 Hub 服务端、节点管理路由、级联 Hub 装配，以及 HTTP Admin 认证、API 和前端。业务监听与 Admin 参数、配置均明确拒绝，包括 false；仅提供 global、agent、network-agent、hook、hooks、context 模板，初始化默认且仅支持 agent。Hook CLI、命令限制、有界退出、文件监视及私有 `runtime-dir` 控制端点继续可用，管理操作不增加公网 HTTP 入口。CA、WSS 和显式 `allow_insecure_ws` 仍在组网配置中设置；不通过本机 HTTPS 监听参数控制上游连接。
 
-普通 TCP/UDP 转发及临时分享仍须显式配置或调用 `agent` CLI，沿用既有授权和容量限制。纯转发用途可设置 `with_webhook: false`；此时不得配置 Hook 来源、执行、热加载或私有 Hook 控制字段，不能以空值或 false 静默忽略。四种真实构建已可从源码生成；完整发行矩阵和四制品升级、切换、回滚验收仍另行推进。
+普通 TCP/UDP 转发及临时分享仍须显式配置或调用 `agent` CLI，沿用既有授权和容量限制。纯转发用途可设置 `with_webhook: false`；此时不得配置 Hook 来源、执行、热加载或私有 Hook 控制字段，不能以空值或 false 静默忽略。四种真实构建已可从源码生成；发行矩阵已实现，四制品升级、切换、回滚验收仍另行推进。
+
+### 四类型发行归档
+
+本地打包需要 Go 和 Python 3，不调用系统安装或发布操作：
+
+```sh
+# 默认 full，保留原有归档名和解包目录。
+make release VERSION=1.0.0 OS=linux ARCHS=amd64
+# 单个裁剪构建或四类一起打包。
+make release TYPE=hub VERSION=1.0.0 OS=linux ARCHS=amd64
+make release-all VERSION=1.0.0 OS=darwin ARCHS=arm64
+make release-windows RELEASE_TYPES="full webhook hub agent" VERSION=1.0.0 ARCHS=amd64
+```
+
+输出默认在 `build/`，可用 `RELEASE_DIR` 指定其他构建目录。归档中的程序名保持 `webhook`（Windows 为 `webhook.exe`），根目录与归档同名：
+
+| 类型 | Linux amd64 归档示例 |
+| --- | --- |
+| full | `webhook-linux-amd64.tar.gz` |
+| webhook | `webhook-webhook-linux-amd64.tar.gz` |
+| hub | `webhook-hub-linux-amd64.tar.gz` |
+| agent | `webhook-agent-linux-amd64.tar.gz` |
+
+CI 与 Make 共用 `scripts/release.py`。CI 保留原有 15 个系统/架构组合：darwin amd64/arm64，freebsd 与 openbsd 386/amd64/arm64，linux 386/amd64/arm/arm64，windows 386/amd64/arm64；每个组合生成四类，共 60 个 tar.gz，Windows 另有 12 个同名 ZIP。构建固定 CGO_ENABLED=0，arm 默认 GOARM=6。原生制品在打包前执行 `-build-info` 校验；交叉制品仅检查 Go 构建信息，不宣称目标平台运行通过。
+
+发布前必须完整收齐矩阵，缺失、空归档或异常名称均拒绝生成清单。`update-manifest.json` 继续使用 schemaVersion=1，仅含 15 个 full tar.gz；`update-manifest-v2.json` 使用 schemaVersion=2，含 60 个带 binaryType 的 tar.gz。两份清单分别签名，`checksums.txt` 覆盖归档、Windows ZIP、安装脚本和两份清单及签名。安装器与更新器的既有类型选择、成员路径和签名协议保持不变。
+
+已有 Release 不会被本地打包命令修改；只有 tag 发行流程才上传制品。当前本机验证不表示远端 CI 已通过或已发布，也不代替四类真实制品的升级、切换和回滚验收。
 
 ### 显式切换构建类型
 
-以下协议已接入更新器，四种源码构建已可生成；当前发行版本仍只有 full，四制品整体切换验收尚未完成。
+以下协议已接入更新器，四种源码构建已可生成；目标 Release 须包含所选类型，四制品整体切换验收尚未完成。
 
 ```sh
 webhook update check --target /usr/local/bin/webhook --type hub

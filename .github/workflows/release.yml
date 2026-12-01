@@ -75,17 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - goos: darwin
-            arches: amd64 arm64
-          - goos: freebsd
-            arches: 386 amd64 arm64
-          - goos: linux
-            arches: 386 amd64 arm arm64
-          - goos: openbsd
-            arches: 386 amd64 arm64
-          - goos: windows
-            arches: 386 amd64 arm64
+        goos: [darwin, freebsd, linux, openbsd, windows]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -99,24 +89,9 @@ jobs:
       - name: Build archives
         env:
           GOOS: ${{ matrix.goos }}
-          ARCHES: ${{ matrix.arches }}
         run: |
-          for arch in $ARCHES; do
-            target="webhook-$GOOS-$arch"
-            binary=webhook
-            if [ "$GOOS" = windows ]; then binary=webhook.exe; fi
-            mkdir -p "dist/$target"
-            GOARCH="$arch" go build -trimpath -ldflags="-s -w \
-              -X main.version=$VERSION \
-              -X main.updateManifestPublicKey=$UPDATE_MANIFEST_PUBLIC_KEY" \
-              -o "dist/$target/$binary" ./cmd/webhook
-            cp LICENSE README.md README_CN.md "dist/$target/"
-            tar -czf "dist/$target.tar.gz" -C dist "$target"
-            # Keep tar.gz for the built-in updater; zip supports native PowerShell.
-            if [ "$GOOS" = windows ]; then
-              (cd dist && zip -q -X -r "$target.zip" "$target")
-            fi
-          done
+          python3 scripts/release.py build --output dist --os "$GOOS" \
+            --version "$VERSION" --public-key "$UPDATE_MANIFEST_PUBLIC_KEY" --ldflags="-s -w"
 
       - name: Upload archives
         uses: actions/upload-artifact@v4
@@ -155,28 +130,8 @@ jobs:
       - name: Generate update manifest and stage installers
         run: |
           cp scripts/install.sh scripts/install.ps1 scripts/install.cmd dist/
-          python3 - <<'PY'
-          import hashlib, json, os
-          from datetime import datetime, timezone
-          from pathlib import Path
-          dist = Path('dist')
-          archives = sorted(dist.glob('webhook-*.tar.gz'))
-          if len(archives) != 15 or len(list(dist.glob('webhook-*.zip'))) != 3:
-              raise SystemExit('Missing release archives')
-          assets = []
-          for path in archives:
-              goos, arch = path.name.removeprefix('webhook-').removesuffix('.tar.gz').split('-')
-              assets.append(dict(os=goos, arch=arch, name=path.name, size=path.stat().st_size,
-                                 sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
-          manifest = dict(schemaVersion=1, version=os.environ['TAG'],
-                          publishedAt=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-                          commit=os.environ['RELEASE_COMMIT'],
-                          releaseURL=f'https://github.com/{os.environ["GH_REPO"]}/releases/tag/{os.environ["TAG"]}',
-                          assets=assets)
-          (dist / 'update-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-          typed = dict(manifest, schemaVersion=2, assets=[dict(asset, binaryType='full') for asset in assets])
-          (dist / 'update-manifest-v2.json').write_text(json.dumps(typed, indent=2) + '\n')
-          PY
+          python3 scripts/release.py manifest --output dist --version "$TAG" \
+            --commit "$RELEASE_COMMIT" --repository "$GH_REPO"
 
       - name: Sign update manifest
         env:
@@ -211,7 +166,7 @@ jobs:
               base64 -w 0 "$sig_file" > "dist/$manifest.sig"
             done
           fi
-          (cd dist && sha256sum *.tar.gz *.zip install.sh install.ps1 install.cmd update-manifest*.json update-manifest*.json.sig > checksums.txt)
+          python3 scripts/release.py checksums --output dist
 
       - name: Publish complete GitHub release
         env:

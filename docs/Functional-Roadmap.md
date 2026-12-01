@@ -156,6 +156,10 @@ agent 的模板目录及初始化只提供本角色可用配置，监听/Admin �
 
 本步最终 macOS arm64 的四类全仓测试通过：full app 59.218s、webhook app 50.123s、hub app 6.145s、agent app 4.345s；四类 vet、格式与差异检查通过。四类 make build 均通过并核对实际类型身份。agent 的 Linux/Windows amd64 以及 Windows amd64 app 测试二进制仅编译通过，未在这些目标平台执行。CI 已补充 agent 构建、测试及 vet，尚未观察远端结果。未安装系统服务、运行安装脚本、改动真实 PATH、生产配置或永久 Go 环境；Linux/systemd 实机验收仍待完成。
 
+2026-12-01 发行矩阵接入：Make 与 tag 发行工作流共用 `scripts/release.py`，默认 Make full 命名与解包目录保持兼容，可按 TYPE 打包或使用 release-all。CI 沿用原 15 个系统/架构组合，按四种真实构建生成 60 个 tar.gz，Windows 另有 12 个 ZIP。v1 清单保留 15 个 full 归档且不增加 binaryType 字段；v2 清单含全部 60 个类型化归档，两份清单独立签名，安装器仍从 checksums.txt 校验 ZIP/tar.gz。矩阵缺失、空归档或异常名称均在生成清单时拒绝，阻止后续发布；不修改安装器或已确认的类型切换协议。
+
+macOS 本机已交叉构建完整矩阵，逐份核对 60 个 tar.gz 的成员、大小及哈希、12 个 ZIP 与对应 tar 成员的一致性、双清单及校验和；macOS arm64 四类归档解包后实际执行构建身份查询通过，其余组合仅核对 Go 构建信息，未执行目标平台程序。12 项离线发行测试、go test ./...（app 58.954s）、go vet 与差异检查通过。未运行真实 gh、上传制品、创建远端 Release、执行安装或修改生产配置。远端发行 CI 与四类真实制品升级/切换/回滚仍单独验收，Linux/systemd 实机状态不变。
+
 ## 落地记录
 
 2026-11-30 首批针对当前单体实现的改进：
