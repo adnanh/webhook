@@ -77,7 +77,7 @@ hub:
       allow: [b/echo]
     - id: b
       token_file: b.token
-      services: [echo]
+      services: [echo, missing]
 `)
 	hubCfg, err := LoadConfig(hubPath)
 	if err != nil {
@@ -110,6 +110,8 @@ agent:
   services:
     - name: echo
       target: %s
+    - name: other
+      target: 127.0.0.1:1
 `, serverURL, target.Addr()))
 	pathA := writeNetworkConfig(t, dir, "a.yaml", fmt.Sprintf(`mode: agent
 agent:

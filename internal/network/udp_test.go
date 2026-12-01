@@ -38,7 +38,7 @@ func TestUDPForward(t *testing.T) {
 	tokenA, tokenB := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	hubCfg := &HubConfig{Nodes: []NodePolicy{
 		{ID: "a", Token: tokenA, Allow: []string{"b/dns"}},
-		{ID: "b", Token: tokenB, Services: []string{"dns", "private"}},
+		{ID: "b", Token: tokenB, Services: []string{"dns", "missing"}},
 	}}
 	hubCfg = validatedHubConfig(t, hubCfg)
 	hub := NewHub(hubCfg)

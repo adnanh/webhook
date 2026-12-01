@@ -270,18 +270,33 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request, id string, p
 		return
 	}
 	services := make(map[string]bool)
+	advertised := make(map[string]bool)
 	for _, service := range register.Services {
-		if !contains(h.nodes[id].Services, service) || services[service] {
+		if !validName(service) || advertised[service] {
 			return
+		}
+		advertised[service] = true
+		if !contains(h.nodes[id].Services, service) {
+			log.Printf("network warning: node %s advertised service %q without hub authorization; ignoring service", id, service)
+			continue
 		}
 		services[service] = true
 	}
 	udpServices := make(map[string]bool)
+	advertisedUDP := make(map[string]bool)
 	for _, service := range register.UDPServices {
-		if !services[service] || service == "webhook" || udpServices[service] {
+		if !advertised[service] || service == "webhook" || advertisedUDP[service] {
 			return
 		}
-		udpServices[service] = true
+		advertisedUDP[service] = true
+		if services[service] {
+			udpServices[service] = true
+		}
+	}
+	for _, service := range h.nodes[id].Services {
+		if !advertised[service] {
+			log.Printf("network warning: node %s did not advertise hub-authorized service %q; service unavailable", id, service)
+		}
 	}
 	hooks, valid := validateInventory(register.Hooks)
 	if !valid {

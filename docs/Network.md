@@ -207,7 +207,7 @@ services:
 
 保留服务名 `webhook` 只能通过 Hub 的 hook 路由或受信任的 Hub 级联进入，不能写入其他节点的 `allow`。否则其他 Agent 可通过原始 TCP 请求绕过路由规则并伪造内部来源头，启动时会拒绝此配置。可选 TCP 示例使用服务名 `http`；它不应指向信任内部来源头的 webhook 监听器，也不能通过别名重新发布受保护的 webhook。
 
-Hub 的 `nodes[].services` 声明该节点允许发布的服务名，`nodes[].allow` 是该节点允许访问的 `节点/服务` 列表。Agent 的 `services[].target` 指向本机或可信内网中的实际 TCP 或 UDP 服务，`forwards[].listen` 是本机入口，`forwards[].to` 是目标。Hub 同时限制活跃会话数，默认 `max_sessions: 128`；每个 Agent 默认 `max_connections: 64`。两者均可按容量调整。
+Hub 的 `nodes[].services` 声明该节点允许发布的服务名，`nodes[].allow` 是该节点允许访问的 `节点/服务` 列表。服务名称不匹配不会阻断节点连接：Agent 上报但 Hub 未授权的服务会被忽略并记录警告；Hub 已授权但 Agent 未上报的服务也会记录警告，保持不可用。实际可用服务为 Hub 授权与 Agent 上报的交集，即使交集为空，节点仍可保持在线并使用已有的访问权限。此规则同时适用于 TCP、UDP 和 webhook 服务，不会自动扩大服务授权。Agent 的 `services[].target` 指向本机或可信内网中的实际 TCP 或 UDP 服务，`forwards[].listen` 是本机入口，`forwards[].to` 是目标。Hub 同时限制活跃会话数，默认 `max_sessions: 128`；每个 Agent 默认 `max_connections: 64`。两者均可按容量调整。
 
 Agent 的转发监听地址默认必须是 loopback。只有明确需要让其他设备访问该转发端口时，才设置 `allow_public_listen: true` 并在 Agent 所在机器上配置防火墙。Hub 会按节点令牌和访问列表校验每条连接。令牌至少 32 个字符，更换令牌后重启对应节点与 Hub。
 
