@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -29,6 +30,62 @@ import (
 	"github.com/ghodss/yaml"
 	"github.com/xtulnx/webhook/internal/hook"
 )
+
+func TestWebhookCommandIdentity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("command identity is Unix-only")
+	}
+	account, err := user.LookupId(strconv.Itoa(os.Geteuid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, cleanup := buildWebhook(t)
+	defer cleanup()
+	echo, cleanupEcho := buildHookecho(t)
+	defer cleanupEcho()
+	for _, format := range []string{"json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			hs := []hook.Hook{
+				{ID: "inherited", ExecuteCommand: echo, CaptureCommandOutput: true},
+				{ID: "overridden", ExecuteCommand: echo, CaptureCommandOutput: true, CommandUser: account.Username, CommandGroup: strconv.Itoa(os.Getegid())},
+				{ID: "invalid", ExecuteCommand: echo, CaptureCommandOutput: true, CommandUser: "webhook-user-that-does-not-exist"},
+			}
+			for i := range hs {
+				hs[i].PassArgumentsToCommand = []hook.Argument{{Source: hook.SourceString, Name: "identity"}}
+			}
+			data, err := json.Marshal(hs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if format == "yaml" {
+				data, err = yaml.JSONToYAML(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(t.TempDir(), "hooks."+format)
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			settings := filepath.Join(t.TempDir(), "webhook.yaml")
+			if err := os.WriteFile(settings, []byte(fmt.Sprintf("command-user: %s\ncommand-group: %d\n", account.Uid, os.Getegid())), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd, _, base := startWebhookServer(t, binary, path, "-config="+settings)
+			defer killAndWait(cmd)
+			want := fmt.Sprintf("identity: uid=%d gid=%d user=%s home=%s", os.Geteuid(), os.Getegid(), account.Username, account.HomeDir)
+			for _, id := range []string{"inherited", "overridden"} {
+				status, out := doJSONHookRequest(t, base, id)
+				if status != 200 || !strings.Contains(out, want) {
+					t.Fatalf("%s: status=%d output=%s", id, status, out)
+				}
+			}
+			if status, _ := doJSONHookRequest(t, base, "invalid"); status != 500 {
+				t.Fatalf("unknown account status=%d", status)
+			}
+		})
+	}
+}
 
 func TestStaticParams(t *testing.T) {
 	// FIXME(moorereason): incorporate this test into TestWebhook.

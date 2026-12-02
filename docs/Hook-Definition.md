@@ -9,6 +9,8 @@ Hook 配置的顶层必须是数组；JSON 和 YAML 描述相同结构。通常�
 | `id` | string | URL 中的 Hook ID，如 `/hooks/deploy` |
 | `execute-command` | string | 可执行文件路径或 PATH 中的命令名，不包含参数 |
 | `command-working-directory` | string / 当前进程目录 | 子进程工作目录，也影响相对命令路径和参数临时文件位置 |
+| `command-user` | string / 继承全局 | Unix 命令运行用户名或 UID；数字 UID 也须对应已有系统账号 |
+| `command-group` | string / 继承全局 | Unix 命令运行组名或 GID；双方均未设时使用目标用户主组，未指定用户时继承服务组 |
 | `command-timeout` | string / 继承全局 | Go duration，如 `30s`、`2m`；`"0"` 禁用继承的超时；不能为负 |
 | `max-concurrency` | integer / 继承全局 | **每个 Hook ID** 的同时执行上限；`0` 禁用；不能为负 |
 | `pass-arguments-to-command` | array | 按数组顺序传入命令参数，每项见[取值参考](Referencing-Request-Values.md) |
@@ -18,6 +20,37 @@ Hook 配置的顶层必须是数组；JSON 和 YAML 描述相同结构。通常�
 | `keep-file-environment` | bool / false | 把 multipart 上传暴露为 `HOOK_FILE_<大写字段名>` 与 `HOOK_FILENAME_<大写字段名>` |
 
 服务通过 `exec.Command` 执行命令，不自动启动 shell，不解释管道、重定向或变量替换。使用脚本时需要正确 shebang 和执行权限，或者显式指定解释器及脚本参数。缺失参数的提取错误可能只记录日志并继续执行；脚本仍须自行检查必需参数。
+
+## 执行用户（Unix）
+
+总配置和单个 Hook 都支持 `command-user`、`command-group`，也可通过服务参数 `-command-user`、`-command-group` 设置全局默认值。两个字段分别继承：Hook 的非空值覆盖全局同名字段，省略或空字符串继承；都未配置时保持现有服务身份。数字 ID 在 Hook 中应写成字符串。
+
+总配置 `webhook.yaml`：
+
+```yaml
+hooks: [./hooks.yaml]
+command-user: webhook
+# command-group: webhook  # 可选；设置后也会被单 Hook 继承。
+```
+
+Hook 文件 `hooks.yaml`：
+
+```yaml
+- id: default-task
+  execute-command: /srv/scripts/default.sh  # 使用全局 webhook 用户及其主组。
+- id: deploy
+  execute-command: /srv/scripts/deploy.sh
+  command-user: deploy
+  command-group: www-data
+```
+
+只切换命令子进程的身份，不修改服务进程身份。切换到不同 UID/GID 要求服务以 root 运行；普通用户只能显式选择当前有效 UID/GID，并保留当前附加组。root 为指定用户执行命令时，会使用该用户的系统附加组，清除服务原有附加组。只指定组时仍使用服务用户及其附加组。未知账号、无权限切换或输入文件归属设置失败时拒绝执行，不回退到服务身份。
+
+指定用户后，命令的 `HOME`、`USER`、`LOGNAME` 默认改为目标账号信息，其他环境和 PATH 仍继承服务；`pass-environment-to-command` 可以显式覆盖这些值。不会启动登录 shell，也不会自动切换到用户主目录。可执行文件、工作目录及所有父目录必须允许目标用户访问。参数临时文件和 multipart 上传副本保留私有权限，并交给目标身份读取；不会改变业务目录或原始上传文件的归属。
+
+`setuid`/`setgid` 与 systemd `User=` 改变的是整个服务身份；降权后不能再切换到其他用户。Windows 不支持 `command-user`/`command-group`，非空设置会报错。纯 Hub 构建及未启用本地 Hook 的 Agent 不接受这两个总配置字段。
+
+`hooks validate` 校验字段格式与平台支持，不查询系统账号或验证业务文件权限；实际执行前解析账号并检查切换权限。`hooks test/explain --config webhook.yaml` 会读取全局默认值并显示最终 `commandUser`、`commandGroup`；使用 `--execute` 时应用相同身份规则，使用 `--file` 时不读取服务默认值。
 
 ## HTTP 输入、规则与响应
 

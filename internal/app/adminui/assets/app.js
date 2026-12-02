@@ -67,6 +67,8 @@
     executeCommand: byId("executeCommand"),
     commandWorkingDirectory: byId("commandWorkingDirectory"),
     commandTimeout: byId("commandTimeout"),
+    commandUser: byId("commandUser"),
+    commandGroup: byId("commandGroup"),
     httpMethods: byId("httpMethods"),
     responseMessage: byId("responseMessage"),
     incomingPayloadContentType: byId("incomingPayloadContentType"),
@@ -755,6 +757,8 @@
     setFormValue(els.executeCommand, hook["execute-command"]);
     setFormValue(els.commandWorkingDirectory, hook["command-working-directory"]);
     setFormValue(els.commandTimeout, hook["command-timeout"]);
+    setFormValue(els.commandUser, hook["command-user"]);
+    setFormValue(els.commandGroup, hook["command-group"]);
     setFormValue(els.httpMethods, normalizeArray(hook["http-methods"]).join(", "));
     setFormValue(els.responseMessage, hook["response-message"]);
     setFormValue(els.incomingPayloadContentType, hook["incoming-payload-content-type"]);
@@ -1001,6 +1005,13 @@
       hook["command-working-directory"] = workingDirectory;
     }
 
+    ["command-user", "command-group"].forEach(function (name, index) {
+      var value = inputValue(index === 0 ? els.commandUser : els.commandGroup);
+      if (value) {
+        hook[name] = value;
+      }
+    });
+
     var commandTimeout = inputValue(els.commandTimeout);
     if (commandTimeout) {
       hook["command-timeout"] = commandTimeout;
@@ -1237,6 +1248,8 @@
       els.executeCommand,
       els.commandWorkingDirectory,
       els.commandTimeout,
+      els.commandUser,
+      els.commandGroup,
       els.httpMethods,
       els.responseMessage,
       els.incomingPayloadContentType,

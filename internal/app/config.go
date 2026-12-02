@@ -50,6 +50,10 @@ func loadConfigFile(path string) error {
 	if err := validateBuildConfigFields(cfg); err != nil {
 		return err
 	}
+	identityUser, identityGroup, err := configuredCommandIdentity(cfg)
+	if err != nil {
+		return err
+	}
 	if _, inline := cfg["network"]; inline {
 		if _, external := cfg["network-config"]; external {
 			return fmt.Errorf("config file %q cannot set both network and network-config", path)
@@ -57,6 +61,11 @@ func loadConfigFile(path string) error {
 	}
 
 	for key, val := range cfg {
+		if key == "command-user" {
+			val = identityUser
+		} else if key == "command-group" {
+			val = identityGroup
+		}
 		if key == "network" {
 			networkYAML, err := yaml.Marshal(val)
 			if err != nil {

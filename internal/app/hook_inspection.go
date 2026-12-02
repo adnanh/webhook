@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/ghodss/yaml"
@@ -83,6 +84,9 @@ func readLocalHookSources(o localHookOptions, enforceBuild bool) ([]localHookFil
 			if schema.Lookup(key) == nil && key != "network" {
 				return nil, fmt.Errorf("未知总配置选项 %q", key)
 			}
+		}
+		if _, _, err := configuredCommandIdentity(cfg); err != nil {
+			return nil, err
 		}
 		extract := func(key string) ([]string, error) {
 			v, ok := cfg[key]
@@ -216,6 +220,29 @@ func readLocalHookSources(o localHookOptions, enforceBuild bool) ([]localHookFil
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, errors.Join(failures...)
+}
+
+func configuredCommandIdentity(cfg map[string]interface{}) (string, string, error) {
+	values := [2]string{}
+	for i, key := range []string{"command-user", "command-group"} {
+		if value, exists := cfg[key]; exists {
+			switch v := value.(type) {
+			case string:
+				values[i] = v
+			case int, int64, uint64, float64:
+				values[i] = fmt.Sprint(v)
+				if number, ok := v.(float64); ok {
+					values[i] = strconv.FormatFloat(number, 'f', -1, 64)
+				}
+				if _, err := strconv.ParseUint(values[i], 10, 32); err != nil {
+					return "", "", fmt.Errorf("%s 必须是账号名称或非负数字 ID", key)
+				}
+			default:
+				return "", "", fmt.Errorf("%s 必须是账号名称或非负数字 ID", key)
+			}
+		}
+	}
+	return values[0], values[1], hook.ValidateCommandIdentity(values[0], values[1])
 }
 
 // Both runtime strict loading and local management use the same parser and

@@ -25,6 +25,8 @@ command-timeout: 30s
 shutdown-timeout: 30s      # 退出时等待 HTTP 请求和在途 Hook；超时取消，另留最多 2 秒清理。
 max-concurrency: 2         # 每个 Hook 的并发上限，0 不限制；达到上限拒绝，不排队/重试。
 max-total-concurrency: 0   # 服务所有 Hook 的总并发上限，0 不限制；满额返回 503，不排队。
+# command-user: deploy    # Unix：只切换命令子进程；用户名或 UID，省略则继承服务身份。
+# command-group: deploy   # Unix：组名或 GID；省略则使用目标用户主组或服务组。
 command-output-limit: 1048576 # stdout/stderr 合计保留 1 MiB，超出截断；0 恢复不限。
 max-body-size: 10485760    # 10 MiB，0 不限制。大制品上传需显式提高并配合代理限制。
 max-multipart-mem: 1048576 # 超过此内存阈值的 multipart 内容可能落盘。

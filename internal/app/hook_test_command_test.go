@@ -8,12 +8,65 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/xtulnx/webhook/internal/hook"
 )
+
+func TestLocalHookCommandIdentity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("command identity is Unix-only")
+	}
+	dir := t.TempDir()
+	hooks := filepath.Join(dir, "hooks.json")
+	config := filepath.Join(dir, "webhook.yaml")
+	uid, gid := strconv.Itoa(os.Geteuid()), strconv.Itoa(os.Getegid())
+	h := hook.Hook{ID: "identity", ExecuteCommand: "/usr/bin/id",
+		PassArgumentsToCommand: []hook.Argument{{Source: hook.SourceString, Name: "-u"}}}
+	writeHook := func() {
+		data, err := json.Marshal([]hook.Hook{h})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(hooks, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeHook()
+	if err := os.WriteFile(config, []byte(fmt.Sprintf("hooks: [%q]\ncommand-user: %q\ncommand-group: %q\n", hooks, uid, gid)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	savedUser, savedGroup := *commandUser, *commandGroup
+	t.Cleanup(func() { *commandUser, *commandGroup = savedUser, savedGroup })
+	*commandUser, *commandGroup = "unrelated-service-default", "unrelated-service-group"
+	var out, diagnostics bytes.Buffer
+	code := runHookTestCommand("test", []string{"--config", config, "--id", h.ID, "--execute"}, &out, &diagnostics)
+	var result testResult
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatalf("%v output=%s diagnostics=%s", err, &out, &diagnostics)
+	}
+	if code != 0 || !result.Executed || strings.TrimSpace(result.Output) != uid || result.CommandUser != uid || result.CommandGroup != gid {
+		t.Fatalf("code=%d result=%+v diagnostics=%s", code, result, &diagnostics)
+	}
+	h.CommandUser, h.CommandGroup = "override-user", "override-group"
+	writeHook()
+	out.Reset()
+	diagnostics.Reset()
+	code = runHookTestCommand("explain", []string{"--config", config, "--id", h.ID}, &out, &diagnostics)
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 || result.Executed || result.CommandUser != h.CommandUser || result.CommandGroup != h.CommandGroup {
+		t.Fatalf("override: code=%d result=%+v", code, result)
+	}
+	if *commandUser != "unrelated-service-default" || *commandGroup != "unrelated-service-group" {
+		t.Fatal("local command mutated service defaults")
+	}
+}
 
 func TestLocalHookHelper(t *testing.T) {
 	if os.Getenv("WEBHOOK_TEST_CHILD") != "yes" {

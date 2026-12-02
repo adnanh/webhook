@@ -17,6 +17,8 @@ import (
 )
 
 var (
+	commandUser         = flag.String("command-user", "", "Hook 命令的默认运行用户名或 UID（Unix）；空值继承服务身份")
+	commandGroup        = flag.String("command-group", "", "Hook 命令的默认运行组名或 GID（Unix）；空值使用目标用户主组或服务组")
 	commandTimeout      = flag.String("command-timeout", "", "Hook 命令的默认执行超时（例如 30s）；0 表示不限制")
 	maxConcurrency      = flag.Int("max-concurrency", 0, "每个 Hook 的默认最大并发执行数；0 表示不限制")
 	maxTotalConcurrency = flag.Int("max-total-concurrency", 0, "服务所有 Hook 的总执行并发上限；0 表示不限制")
@@ -41,6 +43,9 @@ var hookExecutionLimiters = struct {
 }
 
 func initExecutionSettings() error {
+	if _, err := resolveCommandIdentity(*commandUser, *commandGroup); err != nil {
+		return err
+	}
 	value := strings.TrimSpace(*commandTimeout)
 	switch value {
 	case "", "0":

@@ -5,7 +5,7 @@ import "fmt"
 // Both hub startup and cross-type migration must reject the same unsupported
 // fields, including explicitly empty/false values.
 func validateHubConfigFields(cfg map[string]interface{}) error {
-	for _, name := range []string{"hooks", "hooks-dir", "runtime-dir", "template", "hotreload", "nopanic", "strict-hook-validation", "urlprefix", "http-methods", "max-multipart-mem", "command-timeout", "command-output-limit", "max-concurrency", "max-total-concurrency"} {
+	for _, name := range []string{"hooks", "hooks-dir", "runtime-dir", "template", "hotreload", "nopanic", "strict-hook-validation", "urlprefix", "http-methods", "max-multipart-mem", "command-timeout", "command-user", "command-group", "command-output-limit", "max-concurrency", "max-total-concurrency"} {
 		if _, exists := cfg[name]; exists {
 			return fmt.Errorf("hub 构建不支持 %s 配置", name)
 		}
@@ -30,7 +30,7 @@ func validateAgentHookFields(cfg map[string]interface{}, enabled bool) error {
 	if enabled {
 		return nil
 	}
-	for _, name := range []string{"hooks", "hooks-dir", "runtime-dir", "template", "hotreload", "nopanic", "strict-hook-validation", "urlprefix", "http-methods", "max-multipart-mem", "max-body-size", "command-timeout", "command-output-limit", "max-concurrency", "max-total-concurrency", "header"} {
+	for _, name := range []string{"hooks", "hooks-dir", "runtime-dir", "template", "hotreload", "nopanic", "strict-hook-validation", "urlprefix", "http-methods", "max-multipart-mem", "max-body-size", "command-timeout", "command-user", "command-group", "command-output-limit", "max-concurrency", "max-total-concurrency", "header"} {
 		if _, exists := cfg[name]; exists {
 			return fmt.Errorf("未启用 with_webhook 的 Agent 不支持 %s 配置", name)
 		}

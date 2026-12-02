@@ -202,10 +202,16 @@ update-repository: xtulnx/webhook
 # socket: /tmp/webhook.sock
 
 # ============================================================
-# 权限降级（Unix）
+# Hook 命令身份与进程权限降级（Unix）
 # ============================================================
 
-# 打开监听端口后切换到指定的用户/组 ID 运行
+# 只改变 Hook 命令子进程的身份；每个 Hook 可用同名字段覆盖。
+# command-user: deploy
+# command-group: deploy
+# 切换到不同用户/组需服务以 root 运行；用户名/组名或数字 ID 均可。
+# 不设置 command-group 时使用目标用户主组；未指定用户时继承服务组。
+#
+# 打开监听端口后切换整个服务进程到指定的用户/组 ID 运行
 # setuid 和 setgid 必须同时设置，不能与 socket 同时使用
 # setuid: 1000
 # setgid: 1000

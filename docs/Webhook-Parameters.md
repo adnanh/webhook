@@ -32,6 +32,8 @@
 | `-header` | 空 | 响应头，格式 `Name=Value`，可重复 |
 | `-shutdown-timeout` | 30s | 退出时等待 HTTP 请求和在途 Hook 的宽限期；0 不等待，负数无效；超时取消后最多另留 2 秒清理 |
 | `-command-timeout` | 空（不限） | 默认命令超时，Go duration；0 禁用 |
+| `-command-user` | 空（继承服务身份） | Unix：默认命令用户名或 UID，Hook 同名字段可覆盖；只改变命令子进程，切换到不同身份需 root |
+| `-command-group` | 空 | Unix：默认命令组名或 GID，Hook 同名字段可覆盖；未设时使用目标用户主组或服务组 |
 | `-max-concurrency` | 0 | 每个 Hook 默认并发上限，0 不限 |
 | `-max-total-concurrency` | 0 | 服务所有 Hook 的总执行并发上限；0 不限；满额返回 503，不排队 |
 | `-command-output-limit` | 1048576 | 每次命令最多保留的 stdout/stderr 合并字节数（1 MiB）；0 不限，不能负数；超出后继续执行并丢弃多余输出，附加截断提示 |

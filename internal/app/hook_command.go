@@ -25,6 +25,10 @@ func executeHookWithLogger(h *hook.Hook, r *hook.Request, waitForCommand bool, r
 }
 
 func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bool, release func(), printf func(string, ...interface{}), outputLimit int) (string, error) {
+	return executeHookWithIdentityDefaults(h, r, waitForCommand, release, printf, outputLimit, *commandUser, *commandGroup)
+}
+
+func executeHookWithIdentityDefaults(h *hook.Hook, r *hook.Request, waitForCommand bool, release func(), printf func(string, ...interface{}), outputLimit int, defaultUser, defaultGroup string) (string, error) {
 	defer release()
 	if r.RawRequest != nil && r.RawRequest.MultipartForm != nil {
 		defer func() {
@@ -35,6 +39,12 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 	}
 
 	var errors []error
+	username, group := h.EffectiveCommandIdentity(defaultUser, defaultGroup)
+	identity, err := resolveCommandIdentity(username, group)
+	if err != nil {
+		printf("[%s] error preparing command identity: %s", r.ID, err)
+		return "", err
+	}
 
 	// check the command exists
 	var lookpath string
@@ -72,6 +82,7 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 	}
 	cmd.WaitDelay = time.Second
 	configureCommandCancellation(cmd)
+	identity.configure(cmd)
 	cmd.Dir = h.CommandWorkingDirectory
 
 	cmd.Args, errors = h.ExtractCommandArguments(r)
@@ -118,6 +129,9 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 			return "", fmt.Errorf("create command input file: %w", err)
 		}
 		files[i].File = tmpfile
+		if err := identity.prepareFile(tmpfile); err != nil {
+			return "", fmt.Errorf("prepare command input owner: %w", err)
+		}
 		printf("[%s] writing env %s file %s", r.ID, files[i].EnvName, tmpfile.Name())
 		if _, err := tmpfile.Write(files[i].Data); err != nil {
 			printf("[%s] error writing file %s [%s]", r.ID, tmpfile.Name(), err)
@@ -139,7 +153,7 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 				printf("[%s] error open form %s file [%s]", r.ID, k, err)
 				return "", fmt.Errorf("open uploaded command input: %w", err)
 			}
-			if f1, ok := f.(*os.File); ok {
+			if f1, ok := f.(*os.File); ok && identity == nil {
 				printf("[%s] temporary file %s", r.ID, f1.Name())
 				_ = f1.Close()
 				files = append(files, hook.FileParameter{File: f1, EnvName: env_name})
@@ -149,13 +163,23 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 				)
 				continue
 			}
-			tmpfile, err := os.CreateTemp("", ".hook-"+r.ID+"-"+k+"-*")
+			tempDir := ""
+			if identity != nil {
+				tempDir = h.CommandWorkingDirectory
+			}
+			tmpfile, err := os.CreateTemp(tempDir, ".hook-"+r.ID+"-"+k+"-*")
 			if err != nil {
 				_ = f.Close()
 				printf("[%s] error creating temp file [%s]", r.ID, err)
 				return "", fmt.Errorf("create uploaded command input: %w", err)
 			}
 			printf("[%s] writing env %s file %s", r.ID, env_name, tmpfile.Name())
+			if err := identity.prepareFile(tmpfile); err != nil {
+				_ = f.Close()
+				_ = tmpfile.Close()
+				_ = os.Remove(tmpfile.Name())
+				return "", fmt.Errorf("prepare uploaded command input owner: %w", err)
+			}
 			if _, err = io.Copy(tmpfile, f); err != nil {
 				printf("[%s] error writing file %s [%s]", r.ID, tmpfile.Name(), err)
 				_ = f.Close()
@@ -177,7 +201,7 @@ func executeHookWithOutputLimit(h *hook.Hook, r *hook.Request, waitForCommand bo
 		}
 	}
 
-	cmd.Env = append(os.Environ(), envs...)
+	cmd.Env = append(append(os.Environ(), identity.environment()...), envs...)
 
 	printf("[%s] executing %s (%s) with arguments %q and environment %s using %s as cwd\n", r.ID, h.ExecuteCommand, cmd.Path, cmd.Args, envs, cmd.Dir)
 

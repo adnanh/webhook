@@ -17,7 +17,7 @@ func newServiceConfigSchema() *flag.FlagSet {
 		"pidfile", "real-ip-header", "trusted-proxies", "access-whitelist", "access-blacklist",
 		"admin-path", "admin-totp-secret", "admin-jwt-secret", "admin-session-ttl",
 		"network-config", "update-repository", "update-state-dir", "runtime-dir", "socket",
-		"command-timeout", "urlprefix", "http-methods", "hooks", "hooks-dir", "header",
+		"command-timeout", "command-user", "command-group", "urlprefix", "http-methods", "hooks", "hooks-dir", "header",
 	} {
 		fs.String(name, "", "")
 	}

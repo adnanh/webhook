@@ -108,7 +108,7 @@ sudo systemctl status webhook
 journalctl -u webhook -f
 ```
 
-上面单元通过 journald 收集标准错误；需要运行日志时在总配置设置 `verbose: true`。Hook 命令继承 `User` 和 `Group`；不要为了监听低端口让部署脚本长期以 root 执行，可通过反向代理或 [socket 激活](Systemd-Activation.md) 监听。
+上面单元通过 journald 收集标准错误；需要运行日志时在总配置设置 `verbose: true`。未配置命令身份时，Hook 命令继承 `User` 和 `Group`。需要全局默认用户或单个 Hook 覆盖时，使用 [`command-user`/`command-group`](Hook-Definition.md#执行用户unix)；服务以普通用户运行时不能切换到其他身份。不要为了监听低端口让部署脚本长期以 root 执行，可通过反向代理或 [socket 激活](Systemd-Activation.md) 监听。
 
 受管单元在安装时固定宽限期和 systemd 停止预算；调整 YAML 中的宽限期后，需要按 [服务迁移说明](CLI-Management.md#linux-systemd-服务管理) 重新安装单元。手工单元应同时调整 ExecStart 中的 `-shutdown-timeout` 和 `TimeoutStopSec`。
 

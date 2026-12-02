@@ -582,6 +582,8 @@ type Hook struct {
 	ID                                  string          `json:"id,omitempty"`
 	ExecuteCommand                      string          `json:"execute-command,omitempty"`
 	CommandWorkingDirectory             string          `json:"command-working-directory,omitempty"`
+	CommandUser                         string          `json:"command-user,omitempty"`
+	CommandGroup                        string          `json:"command-group,omitempty"`
 	CommandTimeout                      string          `json:"command-timeout,omitempty"`
 	MaxConcurrency                      *int            `json:"max-concurrency,omitempty"`
 	ResponseMessage                     string          `json:"response-message,omitempty"`
@@ -620,6 +622,9 @@ func parseCommandTimeout(value string) (time.Duration, error) {
 
 // ValidateExecutionSettings normalizes and validates hook execution limits.
 func (h *Hook) ValidateExecutionSettings() error {
+	if err := ValidateCommandIdentity(h.CommandUser, h.CommandGroup); err != nil {
+		return err
+	}
 	h.CommandTimeout = strings.TrimSpace(h.CommandTimeout)
 
 	if h.CommandTimeout != "" {

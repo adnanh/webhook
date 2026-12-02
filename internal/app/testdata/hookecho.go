@@ -30,6 +30,8 @@ func main() {
 
 	for _, arg := range os.Args[1:] {
 		switch {
+		case arg == "identity":
+			fmt.Printf("identity: uid=%d gid=%d user=%s home=%s\n", os.Geteuid(), os.Getegid(), os.Getenv("USER"), os.Getenv("HOME"))
 		case strings.HasPrefix(arg, "cat-env-file="):
 			key := strings.TrimPrefix(arg, "cat-env-file=")
 			path := os.Getenv(key)

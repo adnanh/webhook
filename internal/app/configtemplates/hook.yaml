@@ -5,6 +5,8 @@ id: example
 execute-command: ./replace-with-your-command
 http-methods: [POST]
 # command-working-directory: /srv/app  # 相对命令路径会基于此目录查找；不要假设服务 PATH 等于终端。
+# command-user: deploy   # Unix；省略或空值继承全局 command-user。
+# command-group: deploy  # Unix；省略或空值继承全局 command-group。
 command-timeout: 30s
 max-concurrency: 1
 

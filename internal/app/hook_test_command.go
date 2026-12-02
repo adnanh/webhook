@@ -55,6 +55,8 @@ type testResult struct {
 	WouldTrigger    bool         `json:"wouldTrigger"`
 	Executed        bool         `json:"executed"`
 	Directory       string       `json:"workingDirectory,omitempty"`
+	CommandUser     string       `json:"commandUser,omitempty"`
+	CommandGroup    string       `json:"commandGroup,omitempty"`
 	Arguments       []string     `json:"arguments,omitempty"`
 	Environment     []string     `json:"environment,omitempty"`
 	Files           []testUpload `json:"files,omitempty"`
@@ -214,6 +216,13 @@ func runHookTestCommand(action string, args []string, stdout, stderr io.Writer) 
 		}
 	}
 	result := testResult{Mode: "assisted", Hook: o.ID, Assumptions: []string{}}
+	defaultUser, defaultGroup, err := configuredCommandIdentity(settings)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	selected.CommandUser, selected.CommandGroup = selected.EffectiveCommandIdentity(defaultUser, defaultGroup)
+	result.CommandUser, result.CommandGroup = selected.CommandUser, selected.CommandGroup
 	if *strict {
 		result.Mode = "strict"
 	}
@@ -460,12 +469,19 @@ func runHookTestCommand(action string, args []string, stdout, stderr io.Writer) 
 	if _, checkErr = exec.LookPath(candidate); checkErr != nil {
 		return fail(1, "命令不可执行或未找到")
 	}
+	identity, err := resolveCommandIdentity(selected.CommandUser, selected.CommandGroup)
+	if err != nil {
+		return fail(1, err.Error())
+	}
 	// Stage copies and inject the same environment mapping used by uploaded files online.
 	dir, e := os.MkdirTemp("", "webhook-test-*")
 	if e != nil {
 		return fail(1, "无法创建测试临时目录")
 	}
 	defer os.RemoveAll(dir)
+	if err := identity.prepareDirectory(dir); err != nil {
+		return fail(1, "无法设置测试临时目录的运行用户")
+	}
 	if selected.KeepFileEnvironment {
 		seen := map[string]bool{}
 		for i, u := range c.Uploads {
@@ -478,7 +494,14 @@ func runHookTestCommand(action string, args []string, stdout, stderr io.Writer) 
 				return fail(1, "读取上传文件失败")
 			}
 			path := filepath.Join(dir, fmt.Sprintf("upload-%d", i))
-			if e = os.WriteFile(path, raw, 0600); e != nil {
+			f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if e != nil {
+				return fail(1, "暂存上传文件失败")
+			}
+			_, writeErr := f.Write(raw)
+			ownerErr := identity.prepareFile(f)
+			closeErr := f.Close()
+			if writeErr != nil || ownerErr != nil || closeErr != nil {
 				return fail(1, "暂存上传文件失败")
 			}
 			for k, v := range map[string]string{hook.EnvNamespace + "FILE_" + strings.ToUpper(u.Field): path, hook.EnvNamespace + "FILENAME_" + strings.ToUpper(u.Field): u.Filename} {
@@ -508,7 +531,7 @@ func runHookTestCommand(action string, args []string, stdout, stderr io.Writer) 
 	defer cancel()
 	req.RawRequest = req.RawRequest.WithContext(ctx)
 	result.Executed = true
-	result.Output, err = executeHookWithOutputLimit(selected, req, true, func() {}, func(string, ...interface{}) {}, outputLimit)
+	result.Output, err = executeHookWithIdentityDefaults(selected, req, true, func() {}, func(string, ...interface{}) {}, outputLimit, "", "")
 	result.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	exit := 0
 	if err != nil {
