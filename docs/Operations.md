@@ -275,7 +275,9 @@ CI 与 Make 共用 `scripts/release.py`。CI 保留原有 15 个系统/架构组
 
 发布前必须完整收齐矩阵，缺失、空归档或异常名称均拒绝生成清单。`update-manifest.json` 继续使用 schemaVersion=1，仅含 15 个 full tar.gz；`update-manifest-v2.json` 使用 schemaVersion=2，含 60 个带 binaryType 的 tar.gz。两份清单分别签名，`checksums.txt` 覆盖归档、Windows ZIP、安装脚本和两份清单及签名。安装器与更新器的既有类型选择、成员路径和签名协议保持不变。
 
-已有 Release 不会被本地打包命令修改；只有 tag 发行流程才上传制品。当前本机验证不表示远端 CI 已通过或已发布，归档构建检查与原生制品升级验收分别记录。
+已有 Release 不会被本地打包命令修改；只有 tag 发行流程才上传制品。2026-12-02 已复核 [v1.0.0-rc.1](https://github.com/xtulnx/webhook/releases/tag/v1.0.0-rc.1)：80 个资产包含完整四类型矩阵，清单提交为 `e3f8992`。四类 darwin-arm64 归档下载后 SHA256 与实际程序身份均通过，v1/v2 清单分别含 15/60 项。[发行 CI](https://github.com/xtulnx/webhook/actions/runs/46798689053) 已成功。
+
+该 rc.1 的两份 `.sig` 仅含换行，四类已发布程序的 `update check --version v1.0.0-rc.1 --json` 均返回 `verified: false`。归档哈希一致不代表签名受信；默认在线 apply 仍会拒绝未配置签名公钥的构建。正式受信更新须配置签名并发布新 tag，见[发布和签名](Development.md#发布和签名)。rc.1 为预发布，不参与默认 latest；显式指定版本用于检查或安装。
 
 ### 显式切换构建类型
 
@@ -305,7 +307,7 @@ go test -tags releaseintegration ./internal/app -run '^TestRealReleaseUpdates$' 
 
 专项使用临时 Ed25519 密钥签名清单，通过仅允许指定路径的离线传输验证 CLI 在线更新；真实归档中的程序负责目标及候选身份查询。覆盖四类常规类型保持更新及回滚、四类新程序 `--self --target` 更新及 CLI 回滚、全部 12 个有向跨类型同版本切换与回滚，并验证缺少强制参数、缺少服务 argv、无效迁移配置时拒绝替换。切换不会改写配置或服务 argv。
 
-另外验证缺失 agent 制品不回退 full，坏签名不回退旧清单，坏归档哈希、真实二进制类型或版本不符均拒绝并保留目标；v2 清单 404 时，真实 full 归档可经 v1 清单升级，agent 不接受该 full 替代。现已在 macOS arm64 实际通过；Windows 测试程序仅编译通过，Linux/systemd 与 Windows 的本项实机验收仍须单独完成。CI 已加入 stable 工具链的原生专项，远端结果尚未观察。
+另外验证缺失 agent 制品不回退 full，坏签名不回退旧清单，坏归档哈希、真实二进制类型或版本不符均拒绝并保留目标；v2 清单 404 时，真实 full 归档可经 v1 清单升级，agent 不接受该 full 替代。macOS arm64 本机专项已通过；2026-12-02 已观察到上述发行 CI 的四个测试任务成功，流程在 Linux/macOS/Windows stable 原生运行该专项。这补齐目标平台原生测试证据，仍不代表真实 Linux/systemd 或 Windows 系统服务安装、启停与部署验收。签名专项使用临时测试密钥，与 rc.1 的未签名发布状态分别记录。
 
 ### 从本地二进制更新
 

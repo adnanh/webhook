@@ -84,7 +84,7 @@ make release OS='darwin linux' ARCHS='amd64 arm64'
 make release-windows
 ```
 
-Release 目标按 `go tool dist list` 过滤不支持的平台组合；构建失败立即停止，多个 release 目标不会互相清空前一次归档。`make clean` 显式清理 build、dist 及根目录二进制。Make 打包命令需要 POSIX shell、tar、grep；Windows 原生优先使用 Go 命令或 GitHub Actions。
+Release 目标按 `go tool dist list` 过滤不支持的平台组合；构建失败立即停止，多个 release 目标不会互相清空前一次归档。`make clean` 显式清理 build、dist 及根目录二进制。Make 打包命令需要 POSIX shell、Go 和 Python 3，使用 `scripts/release.py` 生成归档；Windows 原生优先使用 Go 命令或 GitHub Actions。四类命令与矩阵见[四类型发行归档](Operations.md#四类型发行归档)。
 
 代码执行 gofmt，测试跟随所属包，平台代码保持 `_windows.go`、`_unix.go` 等后缀和 build tags。测试专用 socket 辅助函数已放入 `_test.go`，不进入正式程序。
 
@@ -101,16 +101,27 @@ python3 scripts/test-release.py
 
 `.github/workflows/release.yml` 在推送 `v*` tag 或手动指定**已存在的 tag** 时发布。手动输入 `1.0.0` 会归一化为 `v1.0.0`，所有检查、构建和清单都使用该 tag 对应的同一提交，避免把运行工作流的分支误发为指定版本。文档中的 `vX.Y.Z` 均应替换为实际新版本。
 
-发布构建按 5 个系统分组复用工具链，生成 15 个平台的 tar.gz；Windows 另外生成 386 / amd64 / arm64 ZIP，Linux ARM 使用 GOARM=6（ARMv6 / ARMv7）。所有二进制禁用 CGO、使用 trimpath 并注入版本。Release 包含 checksums.txt、update-manifest.json、签名文件及三个安装入口 `install.sh` / `install.ps1` / `install.cmd`；内置更新清单继续引用 tar.gz，保持更新器兼容。
+发布构建按 5 个系统分组复用工具链，15 个平台分别生成 full/webhook/hub/agent，共 60 个 tar.gz；Windows 另外生成四类的 386 / amd64 / arm64 ZIP，共 12 个。Linux ARM 使用 GOARM=6（ARMv6 / ARMv7）。所有二进制禁用 CGO、使用 trimpath 并注入版本。Release 包含 checksums.txt、两份更新清单及各自签名、三个安装入口 `install.sh` / `install.ps1` / `install.cmd`，共 80 个资产。旧 `update-manifest.json` 仅引用 15 个 full tar.gz，`update-manifest-v2.json` 引用全部 60 个 tar.gz，保持历史更新器兼容。
 
 签名使用 GitHub secret `UPDATE_SIGNING_PRIVATE_KEY`（PEM Ed25519 私钥），构建使用 repository variable `UPDATE_MANIFEST_PUBLIC_KEY`（Base64 编码的原始 32 字节公钥；格式以 `internal/update` 实现为准）。私钥留在 CI secret 或独立签名系统，不能提交仓库。公私钥均未设置时发布仅含一个换行的未签名占位文件（避免 GitHub 拒绝零字节资产），并输出警告；内置 apply 默认仍需受信签名，显式 `--allow-unsigned` 才可降级安装。只配置一项或公私钥不匹配会使发布失败。
 
 发布前拒绝零字节资产，再创建草稿，全部资产上传后才公开，避免安装脚本看到不完整的 latest；正式版本显式标记为 Latest，避免历史上游 2.x tag 影响当前 1.x 版本的默认安装；带 `-rc.1` 等后缀的版本自动标为 prerelease，不参与默认 latest 安装。失败的草稿可重新运行补齐，已公开的版本拒绝覆盖，应使用新 tag 修复。工作流默认仅有 contents:read，只有 publish 任务有 contents:write。
 
 ```sh
-# 示例构建元数据注入；不要把私钥传给 -ldflags。
+# 示例仅注入版本，未注入受信公钥；不要把私钥传给 -ldflags。
 go build -trimpath -ldflags='-s -w -X main.version=1.0.0' -o build/webhook ./cmd/webhook
 ./build/webhook -version
 ```
+
+### rc.1 后的签名收尾
+
+2026-12-02 复核的 `v1.0.0-rc.1` 发行流程成功，但两份签名为空白占位，四类程序在线检查均为 `verified: false`。源码签名专项已通过，不表示该发布已签名。完成受信发布时：
+
+1. 在可信环境生成并保管 Ed25519 密钥。进入 GitHub 仓库 **Settings → Secrets and variables → Actions**，将完整 PEM 私钥放入 secret `UPDATE_SIGNING_PRIVATE_KEY`，将对应原始 32 字节公钥的 Base64 放入 variable `UPDATE_MANIFEST_PUBLIC_KEY`。不要提交私钥，也不要把 PEM 公钥直接填入该 variable。
+2. 配置完成后，为已复核提交创建并推送新 tag，例如 `v1.0.0-rc.2`，等待 release 工作流成功。公钥在构建时注入，不能只给旧清单补签名；不覆盖已公开的 rc.1。
+3. 下载新版本的本机类型归档，核对 checksums.txt 和 `-build-info`，再运行新程序的 `update check --version v1.0.0-rc.2 --json`，应得到匹配的类型及 `verified: true`。其余类型同样检查。
+4. rc.1 程序没有内置这把公钥，配置 CI 不会追溯改变旧程序。首次迁移使用独立可信渠道核验的新程序及既有 `--self --target` 更新流程，保留类型与备份；以后保持公钥即可使用默认受信在线更新。程序更新仍不自动重启服务。
+
+Linux 原生 CI 与交叉发行均已具备，真实 systemd 服务安装、启停、宽限期退出和卸载仍须在获准的隔离 Linux 环境执行，参见 [Linux systemd 服务管理](CLI-Management.md#linux-systemd-服务管理)。该验收不通过时不宣布服务部署收尾完成。
 
 发布新 tag 前跑测试、静态检查和演示，检查归档包含正确平台二进制，且已配置的签名公钥能验证发布清单。安装/更新回滚流程见[运维](Operations.md)。
