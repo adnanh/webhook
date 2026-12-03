@@ -302,8 +302,10 @@ func main() {
 
 	// Server HTTPS
 	svr.TLSConfig = &tls.Config{
-		CipherSuites:             getTLSCipherSuites(*tlsCipherSuites),
-		CurvePreferences:         []tls.CurveID{tls.CurveP521, tls.CurveP384, tls.CurveP256},
+		CipherSuites: getTLSCipherSuites(*tlsCipherSuites),
+		// CurvePreferences is left unset so the Go defaults apply: X25519 and
+		// the NIST curves, plus hybrid post-quantum key exchange where the
+		// toolchain supports it (see tls_mlkem.go).
 		MinVersion:               getTLSMinVersion(*tlsMinVersion),
 		PreferServerCipherSuites: true,
 	}
