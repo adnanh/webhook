@@ -7,9 +7,11 @@
   <link rel="stylesheet" href="{{.BasePath}}/assets/style.css">
   <script>
     window.__WEBHOOK_ADMIN__ = {
-      basePath: {{.BasePath}}
+      basePath: {{.BasePath}},
+      configurationOnly: {{.ConfigurationOnly}}
     };
   </script>
+  {{if .ConfigurationOnly}}<script src="{{.BasePath}}/assets/config-form.js" defer></script>{{end}}
   <script src="{{.BasePath}}/assets/app.js" defer></script>
 </head>
 <body>
@@ -17,7 +19,7 @@
     <section class="hero">
       <span class="eyebrow">WEBHOOK · XTULNX</span>
       <h1>集中管理所有 webhook 配置</h1>
-      <p>使用 TOTP 获取短期 JWT 会话。页面直接管理已加载的 hooks 文件，不需要额外前端构建流程。</p>
+      <p>{{if .ConfigurationOnly}}临时配置后台：编辑总配置和 Hook 文件，当前进程不执行业务命令、不启动组网。保存总配置后，实际服务需按部署方式重启。{{else}}使用 TOTP 获取短期 JWT 会话。页面直接管理已加载的 hooks 文件，不需要额外前端构建流程。{{end}}</p>
     </section>
 
     <section id="loginPanel" class="panel login">
@@ -27,12 +29,12 @@
       <div class="panel-body">
         <form id="loginForm" class="stack">
           <div>
-            <label for="totpCode">TOTP 动态码</label>
-            <input id="totpCode" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456">
+            <label for="totpCode">{{if .ConfigurationOnly}}临时访问令牌{{else}}TOTP 动态码{{end}}</label>
+            {{if .ConfigurationOnly}}<input id="totpCode" autocomplete="off" spellcheck="false" maxlength="64" placeholder="粘贴启动终端中的临时访问令牌">{{else}}<input id="totpCode" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456">{{end}}
           </div>
           <button class="primary" type="submit">登录</button>
         </form>
-        <div class="tiny">把 <code>-admin-totp-secret</code> 配到你的认证器后，输入当前 6 位验证码即可登录。</div>
+        <div class="tiny">{{if .ConfigurationOnly}}令牌仅用于本次临时进程，不会写入配置；退出进程后失效。{{else}}把 <code>-admin-totp-secret</code> 配到你的认证器后，输入当前 6 位验证码即可登录。{{end}}</div>
         <div id="loginStatus" class="status status-muted">未登录。</div>
       </div>
     </section>
@@ -44,12 +46,16 @@
           <button id="refreshBtn" class="secondary" type="button">刷新</button>
         </div>
         <div class="panel-body stack">
+          <div id="configEditorNavigation" class="toolbar-row" {{if not .ConfigurationOnly}}hidden{{end}}>
+            <button id="serviceConfigBtn" class="secondary" type="button">编辑总配置</button>
+            <button id="hooksEditorBtn" class="secondary" type="button">编辑 Hooks</button>
+          </div>
           <div>
             <label for="fileSelect">当前文件</label>
             <select id="fileSelect"></select>
           </div>
           <div id="fileMeta" class="meta-card">暂无可管理的 hooks 文件。</div>
-          <section class="update-panel" aria-labelledby="updateTitle">
+          <section id="updatePanel" class="update-panel" aria-labelledby="updateTitle" {{if .ConfigurationOnly}}hidden{{end}}>
             <div class="toolbar-row">
               <h3 id="updateTitle">程序版本</h3>
               <button id="checkUpdateBtn" class="secondary" type="button">检查</button>
@@ -77,12 +83,32 @@
       <main class="panel editor">
         <div class="panel-head">
           <div>
-            <h2>结构化编辑器</h2>
-            <p class="panel-subtitle">按区块维护 hook 定义，避免整段 JSON 记忆负担。</p>
+            <h2 id="editorTitle">结构化编辑器</h2>
+            <p id="editorSubtitle" class="panel-subtitle">按区块维护 hook 定义，避免整段 JSON 记忆负担。</p>
           </div>
           <button id="logoutBtn" class="secondary" type="button">退出</button>
         </div>
         <div class="panel-body">
+          <section id="serviceConfigEditor" class="config-editor stack" hidden>
+            <div id="serviceConfigPath" class="meta-card"></div>
+            <div class="toolbar-row config-mode-switch" role="group" aria-label="总配置编辑方式">
+              <button id="serviceFormModeBtn" class="secondary" type="button" aria-pressed="false">结构化编辑</button>
+              <button id="serviceRawModeBtn" class="secondary" type="button" aria-pressed="true">原文编辑</button>
+            </div>
+            <p class="tiny">未设置的字段沿用程序默认值。结构化修改会重新排版并移除 YAML 注释，保存前会备份；需要保留注释时使用原文编辑。</p>
+            <fieldset id="serviceConfigForm" class="config-form stack" hidden></fieldset>
+            <div id="serviceConfigRaw">
+              <label for="serviceConfigContent">总配置原文（YAML / JSON）</label>
+              <textarea id="serviceConfigContent" spellcheck="false" aria-describedby="serviceConfigHelp"></textarea>
+              <p id="serviceConfigHelp" class="tiny">保留原文与注释；保存前校验格式、字段及类型，并创建备份。不解析外部凭据或验证服务能否启动。</p>
+            </div>
+            <div class="actions">
+              <button id="saveServiceConfigBtn" class="primary" type="button">保存总配置</button>
+              <button id="reloadServiceConfigBtn" class="secondary" type="button">重新读取</button>
+            </div>
+            <div id="serviceConfigStatus" class="status status-muted">尚未读取总配置。</div>
+          </section>
+          <div id="hookEditor" class="hook-editor">
           <div id="readOnlyBanner" class="banner" hidden></div>
 
           <fieldset id="editorFieldset" class="editor-fieldset">
@@ -116,6 +142,14 @@
                   <div>
                     <label for="commandTimeout">Command Timeout</label>
                     <input id="commandTimeout" placeholder="30s">
+                  </div>
+                  <div>
+                    <label for="commandInheritEnvironment">继承服务环境</label>
+                    <select id="commandInheritEnvironment">
+                      <option value="">使用全局设置（默认继承）</option>
+                      <option value="false">不继承，仅传入显式变量和用户信息</option>
+                      <option value="true">继承服务全部环境</option>
+                    </select>
                   </div>
                   <div>
                     <label for="httpMethods">HTTP Methods</label>
@@ -240,6 +274,7 @@
           </details>
 
           <div id="workspaceStatus" class="status status-muted">已准备就绪。</div>
+          </div>
         </div>
       </main>
     </section>

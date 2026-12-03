@@ -74,6 +74,10 @@ func cloneHook(src hook.Hook) hook.Hook {
 		value := *src.MaxConcurrency
 		dst.MaxConcurrency = &value
 	}
+	if src.CommandInheritEnvironment != nil {
+		value := *src.CommandInheritEnvironment
+		dst.CommandInheritEnvironment = &value
+	}
 
 	return dst
 }

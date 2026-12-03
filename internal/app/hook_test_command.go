@@ -49,21 +49,22 @@ type testContext struct {
 	Uploads     []testUpload `json:"uploaded-files"`
 }
 type testResult struct {
-	Mode            string       `json:"mode"`
-	Hook            string       `json:"hook"`
-	Assumptions     []string     `json:"assumptions"`
-	WouldTrigger    bool         `json:"wouldTrigger"`
-	Executed        bool         `json:"executed"`
-	Directory       string       `json:"workingDirectory,omitempty"`
-	CommandUser     string       `json:"commandUser,omitempty"`
-	CommandGroup    string       `json:"commandGroup,omitempty"`
-	Arguments       []string     `json:"arguments,omitempty"`
-	Environment     []string     `json:"environment,omitempty"`
-	Files           []testUpload `json:"files,omitempty"`
-	Output          string       `json:"output,omitempty"`
-	CommandExitCode *int         `json:"commandExitCode,omitempty"`
-	TimedOut        bool         `json:"timedOut"`
-	Diagnostic      string       `json:"diagnostic,omitempty"`
+	Mode                      string       `json:"mode"`
+	Hook                      string       `json:"hook"`
+	Assumptions               []string     `json:"assumptions"`
+	WouldTrigger              bool         `json:"wouldTrigger"`
+	Executed                  bool         `json:"executed"`
+	Directory                 string       `json:"workingDirectory,omitempty"`
+	CommandUser               string       `json:"commandUser,omitempty"`
+	CommandGroup              string       `json:"commandGroup,omitempty"`
+	CommandInheritEnvironment bool         `json:"commandInheritEnvironment"`
+	Arguments                 []string     `json:"arguments,omitempty"`
+	Environment               []string     `json:"environment,omitempty"`
+	Files                     []testUpload `json:"files,omitempty"`
+	Output                    string       `json:"output,omitempty"`
+	CommandExitCode           *int         `json:"commandExitCode,omitempty"`
+	TimedOut                  bool         `json:"timedOut"`
+	Diagnostic                string       `json:"diagnostic,omitempty"`
 }
 
 const testInputLimit = 10 << 20
@@ -223,6 +224,19 @@ func runHookTestCommand(action string, args []string, stdout, stderr io.Writer) 
 	}
 	selected.CommandUser, selected.CommandGroup = selected.EffectiveCommandIdentity(defaultUser, defaultGroup)
 	result.CommandUser, result.CommandGroup = selected.CommandUser, selected.CommandGroup
+	// Local tests use defaults from their own config, independent of the service.
+	inheritEnvironment := true
+	if value, ok := settings["command-inherit-environment"]; ok {
+		inheritEnvironment, err = strconv.ParseBool(fmt.Sprint(value))
+		if err != nil {
+			fmt.Fprintln(stderr, "command-inherit-environment 必须为布尔值")
+			return 1
+		}
+	}
+	if selected.CommandInheritEnvironment == nil {
+		selected.CommandInheritEnvironment = &inheritEnvironment
+	}
+	result.CommandInheritEnvironment = *selected.CommandInheritEnvironment
 	if *strict {
 		result.Mode = "strict"
 	}

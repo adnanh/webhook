@@ -34,6 +34,7 @@ func newServiceConfigSchema() *flag.FlagSet {
 		fs.Int64(name, 0, "")
 	}
 	fs.Duration("shutdown-timeout", 0, "")
+	fs.Bool("command-inherit-environment", true, "")
 	fs.Duration("read-body-timeout", 0, "")
 	if runtime.GOOS != "windows" {
 		fs.Int("setuid", 0, "")

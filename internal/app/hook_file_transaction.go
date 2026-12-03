@@ -104,6 +104,15 @@ func writeHookReplacement(path string, data []byte, original os.FileInfo, checks
 // External editors do not cooperate; the final comparison detects known changes
 // but does not claim filesystem compare-and-swap semantics.
 func commitHookSnapshot(all []hookDiskSnapshot, target string, next hook.Hooks) (string, error) {
+	data, err := marshalHooksFile(target, next)
+	if err != nil {
+		return "", err
+	}
+	return commitFileSnapshot(all, target, data)
+}
+
+// Configuration editing shares the same backup, metadata and replacement rules.
+func commitFileSnapshot(all []hookDiskSnapshot, target string, data []byte) (string, error) {
 	var source *hookDiskSnapshot
 	for i := range all {
 		if all[i].path == target {
@@ -115,10 +124,6 @@ func commitHookSnapshot(all []hookDiskSnapshot, target string, next hook.Hooks) 
 	}
 	if source == nil {
 		return "", errUnknownHookFile
-	}
-	data, err := marshalHooksFile(target, next)
-	if err != nil {
-		return "", err
 	}
 	backup, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".backup-*")
 	if err != nil {

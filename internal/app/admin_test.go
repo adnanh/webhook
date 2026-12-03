@@ -19,6 +19,19 @@ import (
 
 const testAdminBase32Secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 
+func TestCloneHookCommandEnvironment(t *testing.T) {
+	inherit := false
+	original := hook.Hook{CommandInheritEnvironment: &inherit}
+	cloned := cloneHook(original)
+	if cloned.CommandInheritEnvironment == nil || *cloned.CommandInheritEnvironment {
+		t.Fatal("clone lost explicit false")
+	}
+	*cloned.CommandInheritEnvironment = true
+	if *original.CommandInheritEnvironment {
+		t.Fatal("modifying the clone changed the original environment policy")
+	}
+}
+
 func adminHooksPathForTest(t *testing.T) string {
 	t.Helper()
 	// Exercise JSON escaping on every OS, including Unix where backslashes

@@ -18,7 +18,8 @@ var (
 )
 
 type adminUIData struct {
-	BasePath string
+	BasePath          string
+	ConfigurationOnly bool
 }
 
 func mustAdminSub(fsys fs.FS, dir string) fs.FS {

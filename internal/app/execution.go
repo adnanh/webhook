@@ -17,14 +17,15 @@ import (
 )
 
 var (
-	commandUser         = flag.String("command-user", "", "Hook 命令的默认运行用户名或 UID（Unix）；空值继承服务身份")
-	commandGroup        = flag.String("command-group", "", "Hook 命令的默认运行组名或 GID（Unix）；空值使用目标用户主组或服务组")
-	commandTimeout      = flag.String("command-timeout", "", "Hook 命令的默认执行超时（例如 30s）；0 表示不限制")
-	maxConcurrency      = flag.Int("max-concurrency", 0, "每个 Hook 的默认最大并发执行数；0 表示不限制")
-	maxTotalConcurrency = flag.Int("max-total-concurrency", 0, "服务所有 Hook 的总执行并发上限；0 表示不限制")
-	totalExecutionSlots chan struct{}
-	commandOutputLimit  = flag.Int("command-output-limit", 1<<20, "每次命令最多保留的 stdout/stderr 合并字节数；0 表示不限制")
-	defaultExecTimeout  time.Duration
+	commandInheritEnvironment = flag.Bool("command-inherit-environment", true, "Hook 命令是否继承服务环境；false 时只传入运行用户信息及显式映射的变量")
+	commandUser               = flag.String("command-user", "", "Hook 命令的默认运行用户名或 UID（Unix）；空值继承服务身份")
+	commandGroup              = flag.String("command-group", "", "Hook 命令的默认运行组名或 GID（Unix）；空值使用目标用户主组或服务组")
+	commandTimeout            = flag.String("command-timeout", "", "Hook 命令的默认执行超时（例如 30s）；0 表示不限制")
+	maxConcurrency            = flag.Int("max-concurrency", 0, "每个 Hook 的默认最大并发执行数；0 表示不限制")
+	maxTotalConcurrency       = flag.Int("max-total-concurrency", 0, "服务所有 Hook 的总执行并发上限；0 表示不限制")
+	totalExecutionSlots       chan struct{}
+	commandOutputLimit        = flag.Int("command-output-limit", 1<<20, "每次命令最多保留的 stdout/stderr 合并字节数；0 表示不限制")
+	defaultExecTimeout        time.Duration
 
 	errHookConcurrencyLimit  = errors.New("hook concurrency limit reached")
 	errTotalConcurrencyLimit = errors.New("service concurrency limit reached")

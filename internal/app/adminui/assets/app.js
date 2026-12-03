@@ -3,6 +3,7 @@
 
   var adminConfig = window.__WEBHOOK_ADMIN__ || {};
   var basePath = adminConfig.basePath || "";
+  var configurationOnly = !!adminConfig.configurationOnly;
 
   var sourceOptions = [
     { value: "", label: "Select source / 选择来源" },
@@ -37,7 +38,14 @@
     currentHookId: "",
     readOnly: false,
     readOnlyReason: "",
-    ruleDraft: null
+    ruleDraft: null,
+    serviceConfigLoaded: false,
+    serviceConfigRevision: "",
+    serviceConfigContent: "",
+    serviceConfigLineEnding: "\n",
+    serviceConfigMode: "raw",
+    serviceConfigSchema: null,
+    serviceConfigForm: null
   };
 
   function byId(id) {
@@ -69,6 +77,7 @@
     commandTimeout: byId("commandTimeout"),
     commandUser: byId("commandUser"),
     commandGroup: byId("commandGroup"),
+    commandInheritEnvironment: byId("commandInheritEnvironment"),
     httpMethods: byId("httpMethods"),
     responseMessage: byId("responseMessage"),
     incomingPayloadContentType: byId("incomingPayloadContentType"),
@@ -95,6 +104,24 @@
     jsonPreview: byId("jsonPreview"),
     workspaceStatus: byId("workspaceStatus")
   };
+
+  var configEls = {
+    editor: byId("serviceConfigEditor"),
+    hooks: byId("hookEditor"),
+    title: byId("editorTitle"),
+    subtitle: byId("editorSubtitle"),
+    open: byId("serviceConfigBtn"),
+    openHooks: byId("hooksEditorBtn"),
+    content: byId("serviceConfigContent"),
+    path: byId("serviceConfigPath"),
+    save: byId("saveServiceConfigBtn"),
+    reload: byId("reloadServiceConfigBtn"),
+    status: byId("serviceConfigStatus")
+  };
+  configEls.form = byId("serviceConfigForm");
+  configEls.raw = byId("serviceConfigRaw");
+  configEls.formMode = byId("serviceFormModeBtn");
+  configEls.rawMode = byId("serviceRawModeBtn");
 
   var collectionDefs = {
     responseHeaders: {
@@ -216,7 +243,7 @@
   function showLogin(message) {
     els.workspace.hidden = true;
     els.loginPanel.hidden = false;
-    setStatus(els.loginStatus, message || "请输入 TOTP 动态码。", message ? "error" : "muted");
+    setStatus(els.loginStatus, message || (configurationOnly ? "请粘贴终端中的临时访问令牌。" : "请输入 TOTP 动态码。"), message ? "error" : "muted");
   }
 
   function showWorkspace() {
@@ -759,6 +786,7 @@
     setFormValue(els.commandTimeout, hook["command-timeout"]);
     setFormValue(els.commandUser, hook["command-user"]);
     setFormValue(els.commandGroup, hook["command-group"]);
+    setFormValue(els.commandInheritEnvironment, typeof hook["command-inherit-environment"] === "boolean" ? String(hook["command-inherit-environment"]) : "");
     setFormValue(els.httpMethods, normalizeArray(hook["http-methods"]).join(", "));
     setFormValue(els.responseMessage, hook["response-message"]);
     setFormValue(els.incomingPayloadContentType, hook["incoming-payload-content-type"]);
@@ -1017,6 +1045,11 @@
       hook["command-timeout"] = commandTimeout;
     }
 
+    var inheritEnvironment = inputValue(els.commandInheritEnvironment);
+    if (inheritEnvironment !== "") {
+      hook["command-inherit-environment"] = inheritEnvironment === "true";
+    }
+
     var methods = splitCSV(els.httpMethods.value);
     if (methods.length) {
       hook["http-methods"] = methods;
@@ -1132,11 +1165,125 @@
 
       showWorkspace();
       renderAll();
-      setStatus(els.workspaceStatus, "配置已同步。", "success");
-      loadUpdateStatus().catch(function () {
-        renderUpdateStatus(null);
-      });
+      setStatus(els.workspaceStatus, data.hookError || "配置已同步。", data.hookError ? "error" : "success");
+      if (configurationOnly) {
+        if (!state.serviceConfigLoaded) {
+          return loadServiceConfiguration().then(function () { selectConfigurationEditor(true); });
+        }
+      } else {
+        loadUpdateStatus().catch(function () { renderUpdateStatus(null); });
+      }
     });
+  }
+
+  function selectConfigurationEditor(service) {
+    configEls.editor.hidden = !service;
+    configEls.hooks.hidden = service;
+    configEls.title.textContent = service ? "总配置编辑器" : "结构化编辑器";
+    configEls.subtitle.textContent = service ? "编辑当前指定的总配置文件；保存不改变临时后台参数。" : "按区块维护 Hook 定义。";
+  }
+
+  function loadServiceConfiguration() {
+    return request("/api/service-config").then(function (data) {
+      state.serviceConfigLoaded = true;
+      state.serviceConfigRevision = data.revision;
+      state.serviceConfigLineEnding = data.content.indexOf("\r\n") >= 0 ? "\r\n" : "\n";
+      configEls.content.value = data.content;
+      state.serviceConfigContent = configEls.content.value;
+      configEls.path.textContent = data.path;
+      renderServiceConfigurationForm(data);
+      showServiceConfigurationMode(data.schema ? "form" : "raw");
+      setStatus(configEls.status, data.validationError || "已读取总配置；保存后需按部署方式重启实际服务。", data.validationError ? "error" : "muted");
+    });
+  }
+
+  function renderServiceConfigurationForm(data) {
+    state.serviceConfigSchema = data.schema || null;
+    state.serviceConfigForm = data.schema ? window.WebhookConfigurationForm.render(configEls.form, data.schema, data.values || {}) : null;
+    if (!data.schema) { configEls.form.replaceChildren(); }
+    configEls.formMode.disabled = configEls.save.disabled;
+  }
+
+  function showServiceConfigurationMode(mode) {
+    state.serviceConfigMode = mode;
+    configEls.form.hidden = mode !== "form";
+    configEls.raw.hidden = mode !== "raw";
+    configEls.formMode.setAttribute("aria-pressed", String(mode === "form"));
+    configEls.rawMode.setAttribute("aria-pressed", String(mode === "raw"));
+  }
+
+  function serviceConfigurationText() {
+    return state.serviceConfigLineEnding === "\r\n" ? configEls.content.value.replace(/\r?\n/g, "\r\n") : configEls.content.value;
+  }
+
+  function serviceConfigurationDirty() {
+    if (configEls.content.value !== state.serviceConfigContent) { return true; }
+    if (state.serviceConfigMode === "form" && state.serviceConfigForm) {
+      try {
+        var edit = state.serviceConfigForm.changes();
+        return Object.keys(edit.changes).length > 0 || edit.unset.length > 0;
+      } catch (error) { return true; }
+    }
+    return false;
+  }
+
+  function serviceConfigurationBusy(busy) {
+    configEls.save.disabled = busy;
+    configEls.reload.disabled = busy;
+    configEls.form.disabled = busy;
+    configEls.content.readOnly = busy;
+    configEls.formMode.disabled = busy;
+    configEls.rawMode.disabled = busy;
+  }
+
+  function previewServiceConfiguration(form) {
+    var edit = form && state.serviceConfigForm ? state.serviceConfigForm.changes() : { changes: {}, unset: [] };
+    return request("/api/service-config/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({content: serviceConfigurationText(), changes: edit.changes, unset: edit.unset})
+    }).then(function (data) {
+      configEls.content.value = data.content;
+      renderServiceConfigurationForm(data);
+      return data;
+    });
+  }
+
+  function changeServiceConfigurationMode(mode) {
+    if (mode === state.serviceConfigMode) { return; }
+    serviceConfigurationBusy(true);
+    Promise.resolve().then(function () {
+      return previewServiceConfiguration(state.serviceConfigMode === "form");
+    }).then(function (data) {
+      if (mode === "form" && !data.schema) { throw new Error(data.validationError || "无法进行结构化编辑，请检查原文。"); }
+      showServiceConfigurationMode(mode);
+      setStatus(configEls.status, serviceConfigurationDirty() ? "编辑方式已切换，修改尚未保存。" : "编辑方式已切换。", "muted");
+    }).catch(function (error) {
+      setStatus(configEls.status, error.message, "error");
+    }).finally(function () { serviceConfigurationBusy(false); });
+  }
+
+  function saveServiceConfiguration() {
+    serviceConfigurationBusy(true);
+    Promise.resolve().then(function () {
+      if (state.serviceConfigMode === "form") { return previewServiceConfiguration(true); }
+    }).then(function () {
+      return request("/api/service-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: serviceConfigurationText(), revision: state.serviceConfigRevision })
+      });
+    }).then(function (data) {
+      state.serviceConfigRevision = data.revision;
+      state.serviceConfigContent = data.content.replace(/\r\n/g, "\n");
+      renderServiceConfigurationForm(data);
+      setStatus(configEls.status, "总配置已保存。备份：" + data.backup + "。实际服务需按部署方式重启。", "success");
+      return loadConfig().catch(function () {
+        setStatus(configEls.status, "总配置已保存，但 Hook 列表刷新失败，请手动刷新。", "error");
+      });
+    }).catch(function (error) {
+      setStatus(configEls.status, error.message, "error");
+    }).finally(function () { serviceConfigurationBusy(false); });
   }
 
   function renderUpdateStatus(data) {
@@ -1250,6 +1397,7 @@
       els.commandTimeout,
       els.commandUser,
       els.commandGroup,
+      els.commandInheritEnvironment,
       els.httpMethods,
       els.responseMessage,
       els.incomingPayloadContentType,
@@ -1294,6 +1442,7 @@
   });
 
   els.fileSelect.addEventListener("change", function () {
+    if (configurationOnly) { selectConfigurationEditor(false); }
     state.currentFile = els.fileSelect.value;
     var currentFile = getCurrentFile();
     var hooks = currentFile ? normalizeArray(currentFile.hooks) : [];
@@ -1311,6 +1460,7 @@
   els.checkUpdateBtn.addEventListener("click", checkForUpdate);
 
   els.newHookBtn.addEventListener("click", function () {
+    if (configurationOnly) { selectConfigurationEditor(false); }
     state.currentHookId = "";
     renderHookList();
     renderCurrentHook();
@@ -1329,8 +1479,28 @@
 
   bindBaseFormEvents();
 
+  if (configurationOnly) {
+    configEls.open.addEventListener("click", function () { selectConfigurationEditor(true); });
+    configEls.openHooks.addEventListener("click", function () { selectConfigurationEditor(false); });
+    configEls.save.addEventListener("click", saveServiceConfiguration);
+    configEls.formMode.addEventListener("click", function () { changeServiceConfigurationMode("form"); });
+    configEls.rawMode.addEventListener("click", function () { changeServiceConfigurationMode("raw"); });
+    configEls.reload.addEventListener("click", function () {
+      if (serviceConfigurationDirty() && !window.confirm("重新读取会丢弃尚未保存的总配置修改，是否继续？")) { return; }
+      loadServiceConfiguration().then(function () { return loadConfig(); }).catch(function (error) {
+        setStatus(configEls.status, error.message, "error");
+      });
+    });
+    window.addEventListener("beforeunload", function (event) {
+      if (state.serviceConfigLoaded && serviceConfigurationDirty()) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
+  }
+
   loadConfig().catch(function () {
-    showLogin("请输入 TOTP 动态码。");
+    showLogin(configurationOnly ? "请粘贴终端中的临时访问令牌。" : "请输入 TOTP 动态码。");
   });
 
 })();

@@ -11,6 +11,7 @@ Hook 配置的顶层必须是数组；JSON 和 YAML 描述相同结构。通常�
 | `command-working-directory` | string / 当前进程目录 | 子进程工作目录，也影响相对命令路径和参数临时文件位置 |
 | `command-user` | string / 继承全局 | Unix 命令运行用户名或 UID；数字 UID 也须对应已有系统账号 |
 | `command-group` | string / 继承全局 | Unix 命令运行组名或 GID；双方均未设时使用目标用户主组，未指定用户时继承服务组 |
+| `command-inherit-environment` | bool / 继承全局（默认 true） | false 时不继承服务环境，只传入运行用户信息及显式映射的变量 |
 | `command-timeout` | string / 继承全局 | Go duration，如 `30s`、`2m`；`"0"` 禁用继承的超时；不能为负 |
 | `max-concurrency` | integer / 继承全局 | **每个 Hook ID** 的同时执行上限；`0` 禁用；不能为负 |
 | `pass-arguments-to-command` | array | 按数组顺序传入命令参数，每项见[取值参考](Referencing-Request-Values.md) |
@@ -46,11 +47,40 @@ Hook 文件 `hooks.yaml`：
 
 只切换命令子进程的身份，不修改服务进程身份。切换到不同 UID/GID 要求服务以 root 运行；普通用户只能显式选择当前有效 UID/GID，并保留当前附加组。root 为指定用户执行命令时，会使用该用户的系统附加组，清除服务原有附加组。只指定组时仍使用服务用户及其附加组。未知账号、无权限切换或输入文件归属设置失败时拒绝执行，不回退到服务身份。
 
-指定用户后，命令的 `HOME`、`USER`、`LOGNAME` 默认改为目标账号信息，其他环境和 PATH 仍继承服务；`pass-environment-to-command` 可以显式覆盖这些值。不会启动登录 shell，也不会自动切换到用户主目录。可执行文件、工作目录及所有父目录必须允许目标用户访问。参数临时文件和 multipart 上传副本保留私有权限，并交给目标身份读取；不会改变业务目录或原始上传文件的归属。
+指定用户后，命令的 `HOME`、`USER`、`LOGNAME` 默认改为目标账号信息，其他环境和 PATH 默认仍继承服务；设置 `command-inherit-environment: false` 可关闭继承；`pass-environment-to-command` 可以显式覆盖这些值。不会启动登录 shell，也不会自动切换到用户主目录。可执行文件、工作目录及所有父目录必须允许目标用户访问。参数临时文件和 multipart 上传副本保留私有权限，并交给目标身份读取；不会改变业务目录或原始上传文件的归属。
 
 `setuid`/`setgid` 与 systemd `User=` 改变的是整个服务身份；降权后不能再切换到其他用户。Windows 不支持 `command-user`/`command-group`，非空设置会报错。纯 Hub 构建及未启用本地 Hook 的 Agent 不接受这两个总配置字段。
 
 `hooks validate` 校验字段格式与平台支持，不查询系统账号或验证业务文件权限；实际执行前解析账号并检查切换权限。`hooks test/explain --config webhook.yaml` 会读取全局默认值并显示最终 `commandUser`、`commandGroup`；使用 `--execute` 时应用相同身份规则，使用 `--file` 时不读取服务默认值。
+
+## 命令环境与机密
+
+默认保留现有行为，命令继承服务的全部环境。总配置或单 Hook 可设置 `command-inherit-environment: false`；Hook 显式 true/false 覆盖全局，省略或 null 继承全局。此选项只影响命令子进程，模板仍可读取服务环境，也不会修改服务环境或影响其他并发 Hook。
+
+关闭继承后，仍传入指定运行用户的 `HOME`、`USER`、`LOGNAME`（配置了 `command-user` 时），以及 `pass-environment-to-command`、`pass-file-to-command`、`keep-file-environment` 生成的变量。Windows 的 Go 进程启动实现还可能补入必需的 `SYSTEMROOT`。不会自动保留 PATH、代理、HOME 或云凭证；脚本需要的变量须显式提供。命令本身仍按服务的 PATH 查找，脚本内部调用的工具使用子进程的环境（解释器也可能自行设置默认值），建议给出绝对命令路径和受控 PATH。
+
+总配置示例（可选）：
+
+```yaml
+hooks: [/etc/webhook/hooks.yaml]
+command-inherit-environment: false
+```
+
+Hook 示例：
+
+```yaml
+- id: deploy
+  execute-command: /srv/scripts/deploy.sh
+  pass-environment-to-command:
+    - source: string
+      name: /usr/local/bin:/usr/bin:/bin
+      envname: PATH
+  # 按业务继续配置 trigger-rule；外部存放密钥见 Templates.md。
+```
+
+命令启动日志只记录参数数量和显式环境变量名，不记录其值。脚本 stdout/stderr 仍按现有行为记录并可回传；脚本和依赖应避免打印机密或启用 shell 调试输出。环境过滤不限制文件读取，也不阻止同 UID 或 root 脚本通过其他途径访问服务机密，应配合运行用户及文件权限。
+
+`hooks test/explain --config webhook.yaml` 使用该总配置的继承设置；`--file` 使用默认 true，均允许 Hook 覆盖。密钥可以继续内联，也可按[外部存放机密](Templates.md#可选外部存放机密)使用环境文件、密钥文件或 systemd 凭据，不强制迁移。
 
 ## HTTP 输入、规则与响应
 

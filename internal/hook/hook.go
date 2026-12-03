@@ -584,6 +584,7 @@ type Hook struct {
 	CommandWorkingDirectory             string          `json:"command-working-directory,omitempty"`
 	CommandUser                         string          `json:"command-user,omitempty"`
 	CommandGroup                        string          `json:"command-group,omitempty"`
+	CommandInheritEnvironment           *bool           `json:"command-inherit-environment,omitempty"`
 	CommandTimeout                      string          `json:"command-timeout,omitempty"`
 	MaxConcurrency                      *int            `json:"max-concurrency,omitempty"`
 	ResponseMessage                     string          `json:"response-message,omitempty"`

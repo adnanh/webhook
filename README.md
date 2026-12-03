@@ -33,6 +33,7 @@ Windows PowerShell：
 ```sh
 webhook config template list
 webhook config init --dir ./local
+webhook config admin --config ./local/webhook.yaml # 临时编辑总配置和 Hooks，不启动业务服务
 webhook config template hook --output ./local/new-hook.yaml
 # 按注释编辑新 Hook 的 ID、命令和规则，再通过 hooks add --from 添加。
 webhook config template global hub admin --output hub.yaml

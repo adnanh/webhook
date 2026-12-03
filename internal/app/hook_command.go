@@ -201,9 +201,24 @@ func executeHookWithIdentityDefaults(h *hook.Hook, r *hook.Request, waitForComma
 		}
 	}
 
-	cmd.Env = append(append(os.Environ(), identity.environment()...), envs...)
+	// Build the child environment without mutating the service environment: Hook
+	// execution and configuration reloads may run concurrently.
+	inheritEnvironment := *commandInheritEnvironment
+	if h.CommandInheritEnvironment != nil {
+		inheritEnvironment = *h.CommandInheritEnvironment
+	}
+	cmd.Env = []string{}
+	if inheritEnvironment {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(append(cmd.Env, identity.environment()...), envs...)
 
-	printf("[%s] executing %s (%s) with arguments %q and environment %s using %s as cwd\n", r.ID, h.ExecuteCommand, cmd.Path, cmd.Args, envs, cmd.Dir)
+	envNames := make([]string, 0, len(envs))
+	for _, env := range envs {
+		name, _, _ := strings.Cut(env, "=")
+		envNames = append(envNames, name)
+	}
+	printf("[%s] executing %s (%s) with %d arguments and environment variables %q using %s as cwd\n", r.ID, h.ExecuteCommand, cmd.Path, len(cmd.Args)-1, envNames, cmd.Dir)
 
 	output := &commandOutput{limit: outputLimit}
 	cmd.Stdout, cmd.Stderr = output, output

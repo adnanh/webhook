@@ -102,6 +102,10 @@ update-repository: xtulnx/webhook
 # 命令执行默认超时；留空或 0 不限制，可由单 Hook 覆盖
 # command-timeout: 30s
 
+# 可选：禁止命令继承服务环境，避免将服务密钥传给脚本；默认 true，单 Hook 可覆盖。
+# PATH 等依赖通过 pass-environment-to-command 显式传入。
+# command-inherit-environment: false
+
 # 每个 Hook 的默认并发上限；0 不限制，达到上限返回 503
 # max-concurrency: 2
 

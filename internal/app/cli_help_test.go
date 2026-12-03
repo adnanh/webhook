@@ -23,6 +23,7 @@ func TestChineseCommandHelp(t *testing.T) {
 		{"service status", []string{"不自动提权", "timeout"}},
 		{"service uninstall", []string{"不自动提权"}},
 		{"config init", []string{"拒绝覆盖", "dry-run", "profile", "format"}},
+		{"config admin", []string{"临时启动", "不启用业务监听", "listen", "working-directory"}},
 		{"config template", []string{"带中文注释", "list"}},
 		{"config template hook", []string{"拒绝覆盖", "format", "output"}},
 		{"hooks reload", []string{"加载回执", "runtime-dir", "instance"}},

@@ -4,6 +4,7 @@ runtime-dir: "./.runtime"
 verbose: false
 nopanic: true # 初始 Hook 集合可为空，不执行任何业务命令。
 shutdown-timeout: 30s
+# command-inherit-environment: false # 可选：不继承服务环境；用 pass-environment-to-command 显式传入 PATH 等变量。
 # command-user: deploy    # Unix：只切换命令子进程；用户名或 UID，省略则继承服务身份。
 # command-group: deploy   # Unix：组名或 GID；省略则使用目标用户主组或服务组。
 command-output-limit: 1048576

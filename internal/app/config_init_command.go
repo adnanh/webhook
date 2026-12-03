@@ -17,7 +17,7 @@ import (
 
 func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintf(stdout, "用法：webhook config init --dir 目录 [--profile %s] [--format yaml|json] [--dry-run]\n      webhook config template list\n生成最小本地配置或分类参考模板，不启动或注册服务。\n", configProfiles)
+		fmt.Fprintf(stdout, "用法：webhook config init --dir 目录 [--profile %s] [--format yaml|json] [--dry-run]\n      webhook config template list\n      webhook config admin --config webhook.yaml [--listen 127.0.0.1:0]\n生成最小本地配置或分类参考模板；config admin 临时启动仅供配置编辑的本机 Admin，不启动业务服务或执行 Hook。\n", configProfiles)
 		if len(args) == 0 {
 			return 2
 		}
@@ -25,6 +25,9 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if args[0] == "template" {
 		return runConfigTemplateCommand(args[1:], stdout, stderr)
+	}
+	if args[0] == "admin" {
+		return runConfigAdminCommand(args[1:], stdout, stderr)
 	}
 	if args[0] != "init" {
 		fmt.Fprintln(stderr, "未知 config 子命令")

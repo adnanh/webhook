@@ -24,6 +24,7 @@ command-timeout: 30s
 shutdown-timeout: 30s      # 退出时等待 HTTP 请求和在途 Hook；超时取消，另留最多 2 秒清理。
 max-concurrency: 2         # 每个 Hook 的并发上限，0 不限制；达到上限拒绝，不排队/重试。
 max-total-concurrency: 0   # 服务所有 Hook 的总并发上限，0 不限制；满额返回 503，不排队。
+# command-inherit-environment: false # 可选：不继承服务环境；用 pass-environment-to-command 显式传入 PATH 等变量。
 # command-user: deploy    # Unix：只切换命令子进程；用户名或 UID，省略则继承服务身份。
 # command-group: deploy   # Unix：组名或 GID；省略则使用目标用户主组或服务组。
 command-output-limit: 1048576 # stdout/stderr 合计保留 1 MiB，超出截断；0 恢复不限。
@@ -36,7 +37,7 @@ max-multipart-mem: 1048576 # 超过此内存阈值的 multipart 内容可能落�
 # access-whitelist: 127.0.0.1,::1
 # access-blacklist: 192.0.2.0/24
 
-# 【日志】verbose 可能包含参数、映射环境值和脚本输出；debug 还会包含请求体。
+# 【日志】命令启动日志隐藏参数/环境值；verbose 仍记录脚本输出，debug 还可能包含请求体。
 verbose: false
 # debug: false
 # logfile: ./webhook.log

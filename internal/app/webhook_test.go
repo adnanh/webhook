@@ -31,6 +31,108 @@ import (
 	"github.com/xtulnx/webhook/internal/hook"
 )
 
+func TestConfigAdminCLI(t *testing.T) {
+	binary, cleanup := buildWebhook(t)
+	defer cleanup()
+	echo, cleanupEcho := buildHookecho(t)
+	defer cleanupEcho()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "must-not-execute")
+	hooks := filepath.Join(dir, "hooks.json")
+	data, err := json.Marshal([]hook.Hook{{ID: "danger", ExecuteCommand: echo, PassArgumentsToCommand: []hook.Argument{{Source: hook.SourceString, Name: "write=" + marker}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hooks, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// These settings would prevent normal startup or create runtime artifacts.
+	// The config command must not apply any of them, including Admin credentials.
+	config := filepath.Join(dir, "webhook.yaml")
+	pid := filepath.Join(dir, "service.pid")
+	runtimeDir := filepath.Join(dir, "runtime")
+	raw := fmt.Sprintf("hooks: [%q]\nsecure: true\ncert: absent\nkey: absent\nadmin: false\nadmin-path: custom\nadmin-cookie-secure: true\npidfile: %q\nruntime-dir: %q\ncommand-user: nonexistent-config-admin-account\nnetwork: {mode: agent, agent: {server: 'wss://example.invalid', token_file: absent}}\n", hooks, pid, runtimeDir)
+	if err := os.WriteFile(config, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(binary, "config", "admin", "--config", config)
+	output := &buffer{}
+	cmd.Stdout, cmd.Stderr = output, output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer killAndWait(cmd)
+	addressPattern := regexp.MustCompile(`配置后台：(http://[^\s]+)`)
+	tokenPattern := regexp.MustCompile(`临时访问令牌：([0-9a-f]{64})`)
+	var address, token string
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		text := output.String()
+		addressMatch, tokenMatch := addressPattern.FindStringSubmatch(text), tokenPattern.FindStringSubmatch(text)
+		if len(addressMatch) == 2 && len(tokenMatch) == 2 {
+			address, token = addressMatch[1], tokenMatch[1]
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if address == "" {
+		t.Fatalf("configuration Admin did not start: %s", output)
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	response, err := client.Post(address+"api/auth/login", "application/json", strings.NewReader(`{"code":"`+token+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || len(response.Cookies()) != 1 || response.Cookies()[0].Secure {
+		t.Fatal("temporary authentication inherited edited service settings")
+	}
+	cookie := response.Cookies()[0]
+	request, _ := http.NewRequest(http.MethodGet, address+"api/service-config", nil)
+	request.AddCookie(cookie)
+	response, err = client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document configurationDocument
+	err = json.NewDecoder(response.Body).Decode(&document)
+	response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusOK || document.Content != raw {
+		t.Fatalf("configuration read failed: %d %v", response.StatusCode, err)
+	}
+	base := strings.TrimSuffix(address, "/admin/")
+	for _, path := range []string{"/hooks/danger", "/status", "/__webhook_network/v1/control"} {
+		response, err := client.Post(base+path, "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusNotFound {
+			t.Fatalf("business route %s returned %d", path, response.StatusCode)
+		}
+	}
+	for _, path := range []string{marker, pid, runtimeDir} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("temporary Admin created a business artifact: %s (%v)", path, err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("temporary Admin did not shut down cleanly: %v", err)
+			}
+		case <-time.After(6 * time.Second):
+			t.Fatal("temporary Admin did not exit on interrupt")
+		}
+	}
+}
+
 func TestWebhookCommandIdentity(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("command identity is Unix-only")

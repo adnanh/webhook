@@ -31,6 +31,7 @@
 | `-http-methods` | 空（全部） | 逗号分隔默认方法，如 POST,PUT；Hook 非空配置可覆盖 |
 | `-header` | 空 | 响应头，格式 `Name=Value`，可重复 |
 | `-shutdown-timeout` | 30s | 退出时等待 HTTP 请求和在途 Hook 的宽限期；0 不等待，负数无效；超时取消后最多另留 2 秒清理 |
+| `-command-inherit-environment` | true | 命令是否继承服务环境；单 Hook 同名字段可覆盖。false 时只传入运行用户信息和显式映射变量，详见[环境与机密](Hook-Definition.md#命令环境与机密) |
 | `-command-timeout` | 空（不限） | 默认命令超时，Go duration；0 禁用 |
 | `-command-user` | 空（继承服务身份） | Unix：默认命令用户名或 UID，Hook 同名字段可覆盖；只改变命令子进程，切换到不同身份需 root |
 | `-command-group` | 空 | Unix：默认命令组名或 GID，Hook 同名字段可覆盖；未设时使用目标用户主组或服务组 |
@@ -90,6 +91,7 @@
 - `config template list [--json]`：查看分类模板及正确使用入口。
 - `config template <名称> [--format yaml|json] [--output 路径]`：生成模板，默认注释 YAML，不覆盖已有文件。
 - `config init --dir 目录 [--profile global|hub|agent|both] [--format yaml|json] [--dry-run]`：创建带空 Hook 文件的场景目录。
+- `config admin --config 路径 [--listen 127.0.0.1:0] [--working-directory 目录]`：full/webhook 构建临时启动本机配置后台，提供总配置结构化/原文编辑及已有 Hook 编辑；不启动业务服务或执行 Hook，Ctrl+C 退出。
 - `hooks list/show/validate/add/update/delete/reload/test/explain`：配置管理与本地测试。
 - `service install/uninstall/start/stop/restart/status/enable/disable`：Linux systemd 原生管理，真实环境验收待完成；其他平台尚未实现。
 

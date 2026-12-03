@@ -1,6 +1,6 @@
 # CLI 本地 Hook 管理
 
-目前已实现 `list`、`show`、`validate`、`add/update/delete` 与主动 `reload`、`config init`，以及下文的本地 `test` / `explain`。查询与校验命令使用同一个 webhook 可执行文件，不启动 HTTP 服务、watcher、Admin 或组网连接，不执行 Hook 命令。
+目前已实现 `list`、`show`、`validate`、`add/update/delete` 与主动 `reload`、`config init`、临时配置后台 `config admin`，以及下文的本地 `test` / `explain`。查询与校验命令使用同一个 webhook 可执行文件，不启动 HTTP 服务、watcher、Admin 或组网连接，不执行 Hook 命令。
 
 ```sh
 webhook hooks list --config ./webhook.yaml
@@ -27,6 +27,31 @@ webhook hooks validate --config /srv/webhook/webhook.yaml --working-directory /s
 结果可用 `--json` 输出。stdout 为成功结果，stderr 为诊断；退出码 0 表示成功、1 表示读取/校验/查询失败、2 表示用法错误。查询的是磁盘配置，不代表运行实例已加载的配置。
 
 network 管理和 Windows service 管理仍在[开发计划](CLI-Management-Plan.md)中，当前尚不可用。
+
+## 临时配置后台（总配置与 Hook 编辑）
+
+```sh
+webhook config admin --config ./webhook.yaml
+# Hook 相对路径按实际服务的工作目录解析：
+webhook config admin --config /srv/webhook/webhook.yaml --working-directory /srv/webhook
+# 也可指定一个空闲的本机端口：
+webhook config admin --config ./webhook.yaml --listen 127.0.0.1:9100
+```
+
+full 和 webhook 构建支持此命令；精简 Hub/Agent 构建不包含配置编辑页面。默认在 `127.0.0.1:0` 自动分配空闲端口，终端打印访问地址和本次进程的随机临时访问令牌。用浏览器打开该地址，粘贴令牌登录；无需启用总配置中的 `admin` 或先设置 TOTP/JWT 密钥。仅接受回环 IP 监听，不支持外网或 `0.0.0.0`。Ctrl+C 退出后，令牌和会话失效；会话有效期为 4 小时，可用终端令牌重新登录。
+
+这个进程只提供配置管理 HTTP 端口，不启动业务 Hook 路由、Hub/Agent、转发、watcher、运行控制通道或系统服务，也不应用所编辑文件里的监听、身份、日志、Admin/TLS 等运行设置。即使业务服务暂时无法启动，仍可打开已有总配置并修正内容。
+
+页面提供两个编辑入口：
+
+- **总配置**：默认提供按监听、Hook 来源、执行、访问控制、Admin/TLS、组网及维护分组的结构化表单，支持开关、整数、列表、嵌套对象和映射（包括内联 Hub/Agent 的节点、路由和转发）。可切换原文模式编辑 `--config` 固定指定的已有 YAML/JSON 文件；原文模式保留注释、换行与排版；不提供任意路径写入或创建文件。文件不能是符号链接，最大 1 MiB。保存前校验单个对象、重复键、已知字段及类型、内联 network 的字段结构；不解析外部密钥、不检查证书/账号是否存在，也不保证完整配置可启动。已有格式错误可在页面修复，但保存内容须通过上述校验。
+- **Hooks**：复用现有结构化编辑界面，管理总配置显式引用的已有 Hook 文件；每次刷新从磁盘读取来源，按 `--working-directory`（默认当前目录）解析相对路径。模板来源仍只读；Hook 来源错误不会阻止编辑总配置。保存总配置后，Hook 文件列表随新的来源设置刷新；未配置 Hook 来源时显示空列表。
+
+总配置保存带内容版本校验；文件已被其他窗口或外部编辑器修改时返回冲突，不覆盖，需重新读取并合并。总配置与 Hook 保存均使用现有目录锁、随机后缀备份及原子替换规则，保留原文件权限/所有权（Windows 沿用原生元数据处理）；备份可能含机密，按原文件同等保护。无法写入或取得目录锁时拒绝保存。未修改字段就切换编辑方式不会重排文本。结构化总配置或 Hook 修改会重新序列化，可能改变排版、展开 YAML 别名并丢失注释；需保留注释时使用总配置的原文模式。结构化表单区分“未设置”、false、0、空串和空列表，未设置的字段不会被默认值覆盖。切换编辑方式只预览、不写磁盘；保存才创建备份并替换文件。
+
+保存只更新磁盘，不主动通知、重启或重载其他进程。**已有常驻服务若开启 Hook 文件监听，Hook 保存仍可能被其自动加载**；总配置的运行参数修改通常须另行重启实际服务。修改总配置中的临时后台相关字段不会改变当前编辑会话。当前仅编辑总配置本身及其 Hook 来源，不单独编辑 `network-config` 引用的外部组网文件。
+
+总配置和 Hook 可能含密钥；临时令牌、页面内容及备份只交给可信管理员。外部存放机密是[可选部署方式](Templates.md#可选外部存放机密)，不会强制迁移已有内联配置。
 
 ## 增删改与生效确认
 
