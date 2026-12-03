@@ -363,7 +363,7 @@ client_body_timeout 900s;
 
 文件使用 `multipart/form-data`，例如 `curl -F pkg=@app.war https://hub.example.com/deploy`。hook 配置 `keep-file-environment: true` 后，命令通过 `HOOK_FILE_PKG` 读取临时文件，通过 `HOOK_FILENAME_PKG` 读取上传文件名；命令应把需要长期保存的文件移入业务目录。不要将原始文件名直接拼接成目标路径。文件只在命令执行期间有效，异步命令也会保留到执行结束，随后清理。拒绝触发、解析失败和命令启动失败也会清理临时文件。
 
-Hub 只按帧转发；Agent 的 multipart 文件超过内存阈值后写入临时磁盘，不必将完整 WAR 包读入内存。请给临时目录准备足够磁盘空间并限制并发上传。原始二进制 body、JSON/base64 仍使用现有内存解析方式，不适合大包；不要将 WAR 文件声明为 JSON part，也不要对大文件开启 `debug`，因为调试器会读取并记录完整报文。`max-body-size: 0` 关闭限制，通常更适合明确设置有限上限。
+Hub 只按帧转发；Agent 的 multipart 文件超过内存阈值后写入临时磁盘，不必将完整 WAR 包读入内存。请给临时目录准备足够磁盘空间并限制并发上传。原始二进制 body、JSON/base64 仍使用现有内存解析方式，不适合大包；不要将 WAR 文件声明为 JSON part。`debug` 只在业务读取时采集最多 4 KiB 正文预览，不会预先读取完整报文；预览仍可能包含业务敏感数据，仅建议开发调试时开启。大文件 Hook 上传可按需调大 `read-body-timeout`（默认 30s）。`max-body-size: 0` 关闭限制，通常更适合明确设置有限上限。
 
 ## 临时 Agent 子命令
 
@@ -513,7 +513,7 @@ curl --fail --user team --upload-file ./local.zip "$DIST_URL/app.zip"
 
 默认上传沿用分享访问凭证；可增加 `--share-upload-basic-auth-file ./upload.auth` 单独指定上传凭证，格式同样为一行 `用户名:密码`，必须配合 `--share-upload`。设置后 PUT 仅接受上传凭证；使用不同的读写凭证时，下载凭证不能用于上传。GET/HEAD 仍按原下载策略认证。上传凭证不会额外授予受保护文件的下载权限；如果下载未配置认证，知道分享链接仍可下载。覆盖权限继续由 `--share-upload-overwrite` 单独控制。凭证文件在启动时读取，修改后需重启临时 Agent；显式传入空路径、文件不可读或内容无效均拒绝启动，不回退为匿名上传。
 
-例如在上一条启动命令中增加 `--share-upload-basic-auth-file ./upload.auth`，下载继续使用 share.auth，上传的 curl 改用 upload.auth 中的账号。上传身份对本进程所有共享项生效，不提供多用户或按文件授权。可用 `--share-basic-auth-file` 为链接增加账号密码验证，尤其是使用自定义或空链接 ID 时。HTTPS 上传受 Hub 的 `request_timeout` 和反向代理的请求体大小、传输时限配置约束。使用 Nginx 时，可在分享路径上按需设置 `client_max_body_size` 和 `proxy_request_buffering off`。
+例如在上一条启动命令中增加 `--share-upload-basic-auth-file ./upload.auth`，下载继续使用 share.auth，上传的 curl 改用 upload.auth 中的账号。上传身份对本进程所有共享项生效，不提供多用户或按文件授权。可用 `--share-basic-auth-file` 为链接增加账号密码验证，尤其是使用自定义或空链接 ID 时。分享上传在 Agent 侧默认有 5 分钟请求体读取期限，可用 `--share-upload-timeout 10m` 调整，须大于 0 且配合 `--share-upload`；超时返回 408，删除暂存文件并保留原文件。该期限独立于普通 Hook 的 `read-body-timeout`。HTTPS 上传受 Hub 的 `request_timeout` 和反向代理的请求体大小、传输时限配置约束。使用 Nginx 时，可在分享路径上按需设置 `client_max_body_size` 和 `proxy_request_buffering off`。
 
 ### 通过 Hub 连接普通 TCP 服务
 

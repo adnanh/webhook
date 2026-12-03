@@ -120,6 +120,10 @@ func Main(buildVersion, manifestPublicKey string) {
 		fmt.Println("error:", err)
 		os.Exit(1)
 	}
+	if *readBodyTimeout < 0 {
+		fmt.Println("error: read-body-timeout must be zero or greater")
+		os.Exit(1)
+	}
 	if *maxBodySize < 0 {
 		fmt.Println("error: max-body-size must be zero or greater")
 		os.Exit(1)

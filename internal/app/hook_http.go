@@ -37,8 +37,7 @@ func hookHandler(w http.ResponseWriter, r *http.Request) {
 
 	matchedHook := matchLoadedHook(id)
 	if matchedHook == nil {
-		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, "Hook not found.")
+		http.NotFound(w, r)
 		return
 	}
 
@@ -93,11 +92,14 @@ func hookHandler(w http.ResponseWriter, r *http.Request) {
 		req.Body, err = ioutil.ReadAll(r.Body)
 		if err != nil {
 			log.Printf("[%s] error reading the request body: %+v\n", req.ID, err)
-			if *maxBodySize > 0 {
-				w.WriteHeader(http.StatusRequestEntityTooLarge)
+			status := bodyReadErrorStatus(err)
+			w.WriteHeader(status)
+			if status == http.StatusRequestEntityTooLarge {
 				fmt.Fprint(w, "Request body too large.")
-				return
+			} else {
+				fmt.Fprint(w, "Error reading request body.")
 			}
+			return
 		}
 	}
 
@@ -128,6 +130,10 @@ func hookHandler(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			msg := fmt.Sprintf("[%s] error parsing multipart form: %+v\n", req.ID, err)
 			log.Println(msg)
+			if status := bodyReadErrorStatus(err); status == http.StatusRequestTimeout {
+				http.Error(w, "Request body timed out.", status)
+				return
+			}
 			if _, ok := err.(*http.MaxBytesError); ok {
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
 				fmt.Fprint(w, "Request body too large.")

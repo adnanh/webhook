@@ -47,6 +47,7 @@ func runAgentCommand(args []string, stdout, stderr io.Writer) int {
 	shareUpload := flags.Bool("share-upload", false, "允许通过 HTTP PUT 上传到本次 --share 的文件或目录")
 	shareOverwrite := flags.Bool("share-upload-overwrite", false, "允许覆盖已存在的共享文件，必须配合 --share-upload")
 	shareUploadLimit := flags.Int64("share-upload-max-size", defaultShareUploadLimit, "单次上传上限字节数，0 不限制，必须配合 --share-upload")
+	shareUploadTimeout := flags.Duration("share-upload-timeout", defaultShareUploadTimeout, "单次分享上传读取期限，必须大于 0 且配合 --share-upload")
 	shareUploadAuthFile := flags.String("share-upload-basic-auth-file", "", "单独指定上传 Basic Auth 凭证文件（用户名:密码）；必须配合 --share-upload，省略时沿用分享认证")
 	shareUser := flags.String("share-basic-user", "", "临时文件分享的 Basic Auth 用户名")
 	sharePassword := flags.String("share-basic-password", "", "临时文件分享的 Basic Auth 密码（会出现在进程参数中）")
@@ -68,12 +69,12 @@ func runAgentCommand(args []string, stdout, stderr io.Writer) int {
 		if f.Name == "share-upload-basic-auth-file" {
 			uploadAuthProvided = true
 		}
-		if f.Name == "share-upload-overwrite" || f.Name == "share-upload-max-size" || f.Name == "share-upload-basic-auth-file" {
+		if f.Name == "share-upload-timeout" || f.Name == "share-upload-overwrite" || f.Name == "share-upload-max-size" || f.Name == "share-upload-basic-auth-file" {
 			uploadOptionsSet = true
 		}
 	})
-	if *shareUploadLimit < 0 || (uploadOptionsSet && !*shareUpload) || (uploadAuthProvided && *shareUploadAuthFile == "") {
-		return fail(errors.New("share-upload options require --share-upload, a non-negative size limit and a non-empty credential path when specified"))
+	if *shareUploadTimeout <= 0 || *shareUploadLimit < 0 || (uploadOptionsSet && !*shareUpload) || (uploadAuthProvided && *shareUploadAuthFile == "") {
+		return fail(errors.New("share-upload options require --share-upload, a non-negative size limit, a positive upload timeout and a non-empty credential path when specified"))
 	}
 	if flags.NArg() != 0 || *lifetime <= 0 {
 		return fail(errors.New("unexpected arguments or invalid duration"))
@@ -102,7 +103,7 @@ func runAgentCommand(args []string, stdout, stderr io.Writer) int {
 				return fail(err)
 			}
 		}
-		handler, err := newShareHandler(shares, *shareIndex, shareUploadOptions{enabled: *shareUpload, overwrite: *shareOverwrite, maxBytes: *shareUploadLimit, auth: uploadAuth}, shareAuth)
+		handler, err := newShareHandler(shares, *shareIndex, shareUploadOptions{enabled: *shareUpload, overwrite: *shareOverwrite, maxBytes: *shareUploadLimit, readTimeout: *shareUploadTimeout, auth: uploadAuth}, shareAuth)
 		if err != nil {
 			return fail(err)
 		}

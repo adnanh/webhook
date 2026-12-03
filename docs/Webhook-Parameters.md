@@ -38,6 +38,7 @@
 | `-max-total-concurrency` | 0 | 服务所有 Hook 的总执行并发上限；0 不限；满额返回 503，不排队 |
 | `-command-output-limit` | 1048576 | 每次命令最多保留的 stdout/stderr 合并字节数（1 MiB）；0 不限，不能负数；超出后继续执行并丢弃多余输出，附加截断提示 |
 | `-max-body-size` | 10485760 | Hook 请求体上限字节（10 MiB）；0 不限；不能负数 |
+| `-read-body-timeout` | 30s | 普通 HTTP 请求体读取期限；0 不限；不能负数；不限制命令执行时间 |
 | `-max-multipart-mem` | 1048576 | multipart 内存阈值（1 MiB），超过可落盘 |
 | `-real-ip-header` | 空 | 真实 IP 头，例如 X-Real-IP / X-Forwarded-For |
 | `-trusted-proxies` | 空 | 信任的代理 IP/CIDR，逗号分隔；只信任这些对端发来的真实 IP 头 |
@@ -50,14 +51,14 @@
 | `-cipher-suites` | 空（Go 默认） | 逗号分隔 TLS cipher 名称；不用于配置 TLS 1.3 套件 |
 | `-list-cipher-suites` | false | 列出支持的 TLS 套件后退出，可配 tls-min-version |
 
-黑白名单保护普通 Hook、Hub 的 Hook 路由、状态和 Admin。组网控制及数据端点使用 Agent 认证，下载入口使用分享凭证，详见[组网指南](Network.md)。`max-body-size` 限制 Hook 请求体。
+黑白名单保护普通 Hook、Hub 的 Hook 路由、状态和 Admin。组网控制及数据端点使用 Agent 认证，下载入口使用分享凭证，详见[组网指南](Network.md)。`max-body-size` 限制 Hook 请求体。`read-body-timeout` 默认 30s，限制普通 HTTP 请求体的读取期限；0 取消限制，负数无效，不限制命令执行时间。文件分享使用独立上传期限。
 
 ## 日志与追踪
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `-verbose` | false | 打印运行日志 |
-| `-debug` | false | 请求调试输出，同时启用 verbose；可能包含敏感数据 |
+| `-debug` | false | 开发调试输出，同时启用 verbose；正文预览各最多 4 KiB，凭据头脱敏，Admin 正文省略；其它业务正文仍可能含敏感数据 |
 | `-logfile` | 空 | 追加日志到文件，同时启用 verbose |
 | `-x-request-id` | false | 采用传入 X-Request-Id 作为请求 ID |
 | `-x-request-id-limit` | 0（不限） | 截断传入请求 ID 的长度 |
@@ -102,10 +103,10 @@
 | `update apply --file 路径` | `--target`、`--state-dir`、`--yes` |
 | `update apply --self` | `--target`（必填）、`--state-dir`、`--yes` |
 | `update rollback` | `--target`、`--state-dir` |
-| `agent` | `--server`、`--transport-prefix`、`--id`、`--token`/`--token-env`/`--token-file`、`--ca-file`、`--duration`、`--max-connections`、`--connect`、可重复的 `--share`/`--publish`/`--forward`、`--share-link`、`--share-link-id`、`--share-index`、`--share-upload`、`--share-upload-overwrite`、`--share-upload-max-size`、`--share-upload-basic-auth-file`、`--share-basic-user` 和 `--share-basic-password` 或 `--share-basic-auth-file` |
+| `agent` | `--server`、`--transport-prefix`、`--id`、`--token`/`--token-env`/`--token-file`、`--ca-file`、`--duration`、`--max-connections`、`--connect`、可重复的 `--share`/`--publish`/`--forward`、`--share-link`、`--share-link-id`、`--share-index`、`--share-upload`、`--share-upload-overwrite`、`--share-upload-max-size`、`--share-upload-timeout`、`--share-upload-basic-auth-file`、`--share-basic-user` 和 `--share-basic-password` 或 `--share-basic-auth-file` |
 
 `--share-link-id` 配合 `--share-link` 使用。省略参数时自动生成链接 ID。显式传入 `--share-link-id ""` 会省略这一段，并独占该节点的公网分享路径。`--share-index` 在各共享目录内提供索引和文件预览。地址格式和使用示例见[HTTPS 文件分享](Network.md#通过-hub-的-https-链接下载)和[同一节点 ID 并行分享](Network.md#同一节点-id-并行分享)。
 
-`--share-upload` 对本次命令的所有 `--share` 开放 HTTP PUT，默认只在共享目录第一层创建新文件；覆盖共享文件须显式增加 `--share-upload-overwrite`。`--share-upload-max-size` 默认 536870912 字节（512 MiB），0 不限，负数无效；`--share-upload-basic-auth-file` 可独立配置上传凭证，省略时沿用分享认证。覆盖、大小和上传凭证选项须配合 `--share-upload`。用法见[上传到共享文件或目录](Network.md#上传到共享文件或目录)。
+`--share-upload` 对本次命令的所有 `--share` 开放 HTTP PUT，默认只在共享目录第一层创建新文件；覆盖共享文件须显式增加 `--share-upload-overwrite`。`--share-upload-timeout` 默认 5m，须大于 0 且配合 `--share-upload`；Hub 和反向代理仍可设置更短期限。`--share-upload-max-size` 默认 536870912 字节（512 MiB），0 不限，负数无效；`--share-upload-basic-auth-file` 可独立配置上传凭证，省略时沿用分享认证。覆盖、大小和上传凭证选项须配合 `--share-upload`。用法见[上传到共享文件或目录](Network.md#上传到共享文件或目录)。
 
 临时 Agent 默认 duration=1h、max-connections=8，令牌三选一；正式 YAML Agent 默认 max_connections=64。更新子命令默认仓库为 xtulnx/webhook，apply/rollback 状态目录默认当前工作目录，target 默认当前可执行文件。使用说明和权限约束分别见[运维](Operations.md)、[组网](Network.md)。

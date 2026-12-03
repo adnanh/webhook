@@ -31,7 +31,9 @@ func TestHTTPRoutesWithoutNetwork(t *testing.T) {
 	}{
 		{"/", http.StatusOK, "OK"},
 		{"/status", http.StatusOK, `"status":"degraded"`},
-		{"/hooks/missing", http.StatusNotFound, "Hook not found."},
+		{"/hooks", http.StatusNotFound, "404 page not found"},
+		{"/hooks/", http.StatusNotFound, "404 page not found"},
+		{"/hooks/missing", http.StatusNotFound, "404 page not found"},
 		{networkconfig.ControlPath, http.StatusNotFound, "404 page not found"},
 		{networkconfig.DataPath, http.StatusNotFound, "404 page not found"},
 		{"/admin/api/network/nodes", http.StatusNotFound, "404 page not found"},

@@ -61,7 +61,7 @@ type shareRoot struct {
 }
 
 func newShareHandler(values []string, index bool, upload shareUploadOptions, auth *shareBasicAuth) (http.Handler, error) {
-	if upload.maxBytes < 0 || ((upload.overwrite || upload.auth != nil) && !upload.enabled) {
+	if upload.readTimeout < 0 || upload.maxBytes < 0 || ((upload.overwrite || upload.auth != nil) && !upload.enabled) {
 		return nil, errors.New("invalid share upload options")
 	}
 	roots := make(map[string]shareRoot, len(values))
@@ -105,7 +105,11 @@ func newShareHandler(values []string, index bool, upload shareUploadOptions, aut
 		allow += ", PUT"
 	}
 	var uploadCommit sync.Mutex
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	timeout := upload.readTimeout
+	if timeout == 0 {
+		timeout = defaultShareUploadTimeout
+	}
+	return withBodyReadTimeout(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !(upload.enabled && r.Method == http.MethodPut) {
 			w.Header().Set("Allow", allow)
@@ -158,7 +162,7 @@ func newShareHandler(values []string, index bool, upload shareUploadOptions, aut
 			w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": info.Name()}))
 		}
 		http.ServeContent(w, r, info.Name(), info.ModTime(), file)
-	}), nil
+	}), timeout), nil
 }
 
 func validShareEntry(name string) bool {

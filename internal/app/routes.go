@@ -32,7 +32,7 @@ func newHTTPHandler(role roleRoutes) http.Handler {
 	r.Use(chimiddleware.Recoverer)
 	r.Use(accessControlMiddleware)
 	if *debug {
-		r.Use(middleware.Dumper(log.Writer()))
+		r.Use(middleware.Dumper(log.Writer(), makeBaseURL(adminURLPrefix)))
 	}
 
 	registerServiceRoutes(r, role.hasHub)
@@ -47,10 +47,11 @@ func newHTTPHandler(role roleRoutes) http.Handler {
 	if role.registerLocalHooks != nil {
 		role.registerLocalHooks(r)
 	}
+	handler := bodyReadDeadline(r)
 	if role.wrapTransport != nil {
-		return role.wrapTransport(r)
+		return role.wrapTransport(handler)
 	}
-	return r
+	return handler
 }
 
 func registerServiceRoutes(r *mux.Router, hasHub bool) {

@@ -1,8 +1,5 @@
 package middleware
 
-// Derived from the Goa project, MIT Licensed
-// https://github.com/goadesign/goa/blob/v3/http/middleware/debug.go
-
 import (
 	"bufio"
 	"bytes"
@@ -10,96 +7,127 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"sort"
 	"strings"
 )
 
-// responseDupper tees the response to a buffer and a response writer.
-type responseDupper struct {
-	http.ResponseWriter
-	Buffer *bytes.Buffer
-	Status int
+const debugBodyLimit = 4096
+
+type debugCapture struct {
+	bytes.Buffer
+	truncated bool
 }
 
-// Dumper returns a debug middleware which prints detailed information about
-// incoming requests and outgoing responses including all headers, parameters
-// and bodies.
-func Dumper(w io.Writer) func(http.Handler) http.Handler {
+func (c *debugCapture) capture(p []byte) {
+	n := min(len(p), debugBodyLimit-c.Len())
+	c.Buffer.Write(p[:n])
+	c.truncated = c.truncated || n < len(p)
+}
+
+type debugBody struct {
+	io.ReadCloser
+	capture *debugCapture
+}
+
+func (b *debugBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.capture.capture(p[:n])
+	return n, err
+}
+
+// responseDupper captures a bounded preview without delaying streaming responses.
+type responseDupper struct {
+	http.ResponseWriter
+	capture debugCapture
+	Status  int
+	private bool
+}
+
+// Dumper logs bounded previews as the handler consumes the request. Private
+// prefixes suppress both bodies; only an allowlist of noncredential headers is
+// logged. Queries are omitted because they frequently carry access tokens.
+func Dumper(w io.Writer, privatePrefixes ...string) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-			buf := &bytes.Buffer{}
-			// Request ID
-			rid := r.Context().Value(RequestIDKey)
-
-			// Dump request
-
-			bd, err := httputil.DumpRequest(r, true)
-			if err != nil {
-				buf.WriteString(fmt.Sprintf("[%s] Error dumping request for debugging: %s\n", rid, err))
-			}
-
-			sc := bufio.NewScanner(bytes.NewBuffer(bd))
-			sc.Split(bufio.ScanLines)
-			for sc.Scan() {
-				buf.WriteString(fmt.Sprintf("> [%s] ", rid))
-				buf.WriteString(sc.Text() + "\n")
-			}
-
-			w.Write(buf.Bytes())
-			buf.Reset()
-
-			// Dump Response
-
-			dupper := &responseDupper{ResponseWriter: rw, Buffer: &bytes.Buffer{}}
-			h.ServeHTTP(dupper, r)
-
-			// Response Status
-			buf.WriteString(fmt.Sprintf("< [%s] %d %s\n", rid, dupper.Status, http.StatusText(dupper.Status)))
-
-			// Response Headers
-			keys := make([]string, len(dupper.Header()))
-			i := 0
-			for k := range dupper.Header() {
-				keys[i] = k
-				i++
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				buf.WriteString(fmt.Sprintf("< [%s] %s: %s\n", rid, k, strings.Join(dupper.Header()[k], ", ")))
-			}
-
-			// Response Body
-			if dupper.Buffer.Len() > 0 {
-				buf.WriteString(fmt.Sprintf("< [%s]\n", rid))
-				sc = bufio.NewScanner(dupper.Buffer)
-				sc.Split(bufio.ScanLines)
-				for sc.Scan() {
-					buf.WriteString(fmt.Sprintf("< [%s] ", rid))
-					buf.WriteString(sc.Text() + "\n")
+			private := false
+			for _, prefix := range privatePrefixes {
+				if prefix != "" && (r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, strings.TrimSuffix(prefix, "/")+"/")) {
+					private = true
 				}
 			}
-			w.Write(buf.Bytes())
+			var request debugCapture
+			if !private && r.Body != nil {
+				r.Body = &debugBody{ReadCloser: r.Body, capture: &request}
+			}
+			var buf bytes.Buffer
+			rid := GetReqID(r.Context())
+			fmt.Fprintf(&buf, "> [%s] %s %s\n", rid, r.Method, r.URL.EscapedPath())
+			debugHeaders(&buf, ">", rid, r.Header)
+			dup := &responseDupper{ResponseWriter: rw, private: private}
+			h.ServeHTTP(dup, r)
+			debugPreview(&buf, ">", rid, &request, private)
+			status := dup.Status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			fmt.Fprintf(&buf, "< [%s] %d %s\n", rid, status, http.StatusText(status))
+			debugHeaders(&buf, "<", rid, dup.Header())
+			debugPreview(&buf, "<", rid, &dup.capture, private)
+			_, _ = w.Write(buf.Bytes())
 		})
 	}
 }
 
-// Write writes the data to the buffer and connection as part of an HTTP reply.
-func (r *responseDupper) Write(b []byte) (int, error) {
-	r.Buffer.Write(b)
-	return r.ResponseWriter.Write(b)
-}
-
-// WriteHeader records the status and sends an HTTP response header with status code.
-func (r *responseDupper) WriteHeader(s int) {
-	r.Status = s
-	r.ResponseWriter.WriteHeader(s)
-}
-
-// Hijack supports the http.Hijacker interface.
-func (r *responseDupper) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if hijacker, ok := r.ResponseWriter.(http.Hijacker); ok {
-		return hijacker.Hijack()
+func debugHeaders(buf *bytes.Buffer, direction, rid string, headers http.Header) {
+	keys := make([]string, 0, len(headers))
+	for key := range headers {
+		keys = append(keys, key)
 	}
-	return nil, nil, fmt.Errorf("dumper middleware: inner ResponseWriter cannot be hijacked: %T", r.ResponseWriter)
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := "[REDACTED]"
+		switch strings.ToLower(key) {
+		case "content-type", "content-length", "accept", "accept-encoding", "content-encoding", "connection", "transfer-encoding":
+			value = strings.Join(headers[key], ", ")
+		}
+		fmt.Fprintf(buf, "%s [%s] %s: %q\n", direction, rid, key, value)
+	}
+}
+func debugPreview(buf *bytes.Buffer, direction, rid string, c *debugCapture, private bool) {
+	if private {
+		fmt.Fprintf(buf, "%s [%s] body: [OMITTED]\n", direction, rid)
+		return
+	}
+	if c.Len() > 0 {
+		fmt.Fprintf(buf, "%s [%s] body: %q\n", direction, rid, c.String())
+	}
+	if c.truncated {
+		fmt.Fprintf(buf, "%s [%s] [body truncated at %d bytes]\n", direction, rid, debugBodyLimit)
+	}
+}
+func (r *responseDupper) Write(p []byte) (int, error) {
+	if r.Status == 0 {
+		r.Status = http.StatusOK
+	}
+	n, err := r.ResponseWriter.Write(p)
+	if !r.private {
+		r.capture.capture(p[:n])
+	}
+	return n, err
+}
+func (r *responseDupper) WriteHeader(status int) {
+	if r.Status == 0 && status >= 200 {
+		r.Status = status
+	}
+	r.ResponseWriter.WriteHeader(status)
+}
+func (r *responseDupper) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+func (r *responseDupper) Flush() {
+	if r.Status == 0 {
+		r.WriteHeader(http.StatusOK)
+	}
+	_ = http.NewResponseController(r.ResponseWriter).Flush()
+}
+func (r *responseDupper) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return http.NewResponseController(r.ResponseWriter).Hijack()
 }

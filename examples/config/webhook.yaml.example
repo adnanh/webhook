@@ -112,6 +112,10 @@ update-repository: xtulnx/webhook
 # 单个请求体最大字节数，默认 10 MiB；设为 0 表示不限制
 # max-body-size: 10485760
 
+# 普通 HTTP 请求体读取期限；0 不限制，不限制命令执行时间
+# 大文件 Hook 上传可按需调大，文件分享上传使用独立参数
+# read-body-timeout: 30s
+
 # ============================================================
 # 日志设置
 # ============================================================
@@ -120,7 +124,8 @@ update-repository: xtulnx/webhook
 # 默认 false
 # verbose: true
 
-# 启用调试输出（会打印完整的请求/响应内容，隐含 verbose=true）
+# 开发时临时启用调试输出：正文预览各最多 4 KiB，凭据头脱敏，Admin 正文省略
+# 其它业务正文仍可能含敏感数据；隐含 verbose=true
 # 默认 false
 # debug: false
 

@@ -44,7 +44,9 @@ func TestHTTPRouteGroups(t *testing.T) {
 		{network.DataPath, 401, "unauthorized"},
 		{"/ingress/deploy", 503, ""},
 		{"/hooks/remote", 503, ""}, // Explicit Hub route wins over local hook matching.
-		{"/hooks/missing", 404, "Hook not found."},
+		{"/hooks", 404, "404 page not found"},
+		{"/hooks/", 404, "404 page not found"},
+		{"/hooks/missing", 404, "404 page not found"},
 		{"/wh1/admin/", 200, `/wh1/admin/assets/app.js`},
 		{"/wh1/admin/assets/app.js", 200, ""},
 		{"/wh1/admin/api/network/nodes", 401, ""},
@@ -76,7 +78,7 @@ func TestHTTPRouteGroups(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		withoutLocal.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
-		if w.Code != tc.code || tc.path == "/hooks/missing" && strings.Contains(w.Body.String(), "Hook not found.") {
+		if w.Code != tc.code || tc.path == "/hooks/missing" && w.Body.String() != "404 page not found\n" {
 			t.Errorf("without local Hook %s: status %d body %q, want %d", tc.path, w.Code, w.Body.String(), tc.code)
 		}
 	}

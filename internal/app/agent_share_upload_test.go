@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestShareUploadPolicy(t *testing.T) {
@@ -258,5 +260,70 @@ func TestShareUpload(t *testing.T) {
 		if files, err := filepath.Glob(filepath.Join(path, shareUploadTempPrefix+"*")); err != nil || len(files) != 0 {
 			t.Errorf("temporary upload files in %s: %v, %v", path, files, err)
 		}
+	}
+}
+
+func TestShareUploadTimeoutCLIValidation(t *testing.T) {
+	for _, args := range [][]string{
+		{"--share-upload-timeout=1m"},
+		{"--share-upload", "--share-upload-timeout=0"},
+		{"--share-upload", "--share-upload-timeout=-1s"},
+	} {
+		if code := runAgentCommand(args, io.Discard, io.Discard); code != 2 {
+			t.Fatalf("args=%v exit=%d", args, code)
+		}
+	}
+}
+
+func TestShareUploadUsesIndependentDeadline(t *testing.T) {
+	saved := *readBodyTimeout
+	*readBodyTimeout = time.Nanosecond
+	defer func() { *readBodyTimeout = saved }()
+	dir := t.TempDir()
+	h, err := newShareHandler([]string{"files=" + dir}, false, shareUploadOptions{enabled: true, maxBytes: 1000, readTimeout: 25 * time.Millisecond}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := slowRequest(t, h, "PUT", "/files/test.bin"); status != 408 {
+		t.Fatalf("status=%d", status)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "test.bin")); !os.IsNotExist(err) {
+		t.Fatal("partial upload published")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("temporary upload leaked", err)
+	}
+}
+
+func TestShareUploadLongerThanOrdinaryDeadline(t *testing.T) {
+	saved := *readBodyTimeout
+	*readBodyTimeout = time.Nanosecond
+	defer func() { *readBodyTimeout = saved }()
+	dir := t.TempDir()
+	handler, err := newShareHandler([]string{"files=" + dir}, false, shareUploadOptions{enabled: true, maxBytes: 1000, readTimeout: 2 * time.Second}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	go func() { time.Sleep(25 * time.Millisecond); _, _ = writer.Write([]byte("complete")); _ = writer.Close() }()
+	req, err := http.NewRequest(http.MethodPut, server.URL+"/files/test.bin", reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 201 {
+		t.Fatalf("status=%d", response.StatusCode)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "test.bin"))
+	if err != nil || string(data) != "complete" {
+		t.Fatal("upload incomplete", err)
 	}
 }

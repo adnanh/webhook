@@ -5,21 +5,25 @@ package app
 import (
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const shareUploadTempPrefix = ".webhook-share-upload-"
 const defaultShareUploadLimit int64 = 512 << 20
+const defaultShareUploadTimeout = 5 * time.Minute
 
 type shareUploadOptions struct {
-	enabled   bool
-	overwrite bool
-	maxBytes  int64
-	auth      *shareBasicAuth
+	enabled     bool
+	overwrite   bool
+	maxBytes    int64
+	readTimeout time.Duration
+	auth        *shareBasicAuth
 }
 
 func serveShareUpload(w http.ResponseWriter, r *http.Request, roots map[string]shareRoot, commit *sync.Mutex, overwrite bool) {
@@ -72,6 +76,10 @@ func saveShareUpload(r *http.Request, dir, name string, root shareRoot, commit *
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			return http.StatusRequestEntityTooLarge
+		}
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return http.StatusRequestTimeout
 		}
 		var diskErr *os.PathError
 		if errors.As(err, &diskErr) && diskErr.Path == tmp.Name() {

@@ -41,6 +41,7 @@ type adminAuthConfig struct {
 	jwtSecret    []byte
 	sessionTTL   time.Duration
 	loginLimiter adminLoginLimiter
+	security     adminSecurityState
 }
 
 type adminJWTHeader struct {
@@ -49,6 +50,7 @@ type adminJWTHeader struct {
 }
 
 type adminJWTClaims struct {
+	ID        string `json:"jti"`
 	Subject   string `json:"sub"`
 	IssuedAt  int64  `json:"iat"`
 	NotBefore int64  `json:"nbf"`
@@ -206,11 +208,16 @@ func signAdminJWT(now time.Time) (string, error) {
 		return "", errors.New("admin auth is not initialized")
 	}
 
+	id, err := currentAdminAuth.createSession(now)
+	if err != nil {
+		return "", err
+	}
 	header := adminJWTHeader{
 		Algorithm: "HS256",
 		Type:      "JWT",
 	}
 	claims := adminJWTClaims{
+		ID:        id,
 		Subject:   "webhook-admin",
 		IssuedAt:  now.Unix(),
 		NotBefore: now.Add(-30 * time.Second).Unix(),
@@ -291,6 +298,9 @@ func parseAdminJWT(token string, now time.Time) (*adminJWTClaims, error) {
 		return nil, errors.New("token has expired")
 	}
 
+	if !currentAdminAuth.sessionActive(claims.ID, now) {
+		return nil, errors.New("session is no longer active")
+	}
 	return &claims, nil
 }
 
@@ -360,6 +370,7 @@ func adminRequireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func writeAdminJSON(w http.ResponseWriter, status int, payload interface{}) {
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
@@ -389,7 +400,7 @@ func adminLoginHandler(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &tooLarge) {
 			writeAdminError(w, http.StatusRequestEntityTooLarge, "login payload too large")
 		} else {
-			writeAdminError(w, http.StatusBadRequest, "invalid login payload")
+			writeAdminError(w, bodyReadErrorStatus(err), "invalid login payload")
 		}
 		return
 	}
@@ -405,7 +416,7 @@ func adminLoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !verifyTOTP(currentAdminAuth.totpSecret, loginReq.Code, time.Now()) {
+	if !currentAdminAuth.consumeTOTP(loginReq.Code, time.Now()) {
 		log.Printf("admin login failed from %s", r.RemoteAddr)
 		writeAdminError(w, http.StatusUnauthorized, "invalid TOTP code")
 		return
@@ -423,6 +434,9 @@ func adminLoginHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func adminLogoutHandler(w http.ResponseWriter, r *http.Request) {
+	if claims, err := parseAdminJWT(adminTokenFromRequest(r), time.Now()); err == nil {
+		currentAdminAuth.revokeSession(claims.ID)
+	}
 	clearAdminTokenCookie(w)
 	writeAdminJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

@@ -45,7 +45,7 @@ cp examples/basic/hooks.yaml build/admin-hooks.yaml
 | 方法 | 路径 | 功能 |
 | --- | --- | --- |
 | POST | `/admin/api/auth/login` | body 为 `{"code":"123456"}`；成功设置会话 cookie，返回 `{"ok":true}` |
-| POST | `/admin/api/auth/logout` | 清除 cookie |
+| POST | `/admin/api/auth/logout` | 撤销当前会话并清除 cookie |
 | GET | `/admin/api/config` | 文件路径、格式、可写标记、hooks、全局只读原因 |
 | GET / HEAD | `/admin/api/status` | 认证后读取版本、Hook 清单、加载统计和监听状态 |
 | POST | `/admin/api/hooks` | 新增；`{"file":"已加载的绝对路径","hook":{...}}` |
@@ -64,7 +64,7 @@ curl -c build/admin.cookies -H 'Content-Type: application/json' \
 curl -b build/admin.cookies http://127.0.0.1:9000/admin/api/config
 ```
 
-成功登录只返回 cookie，不在 JSON 中直接返回 token。接口也接受 `Authorization: Bearer <JWT>`，如调用方已有有效会话 token。Cookie 为 HttpOnly、SameSite=Strict，作用路径是 Admin 前缀；原生 HTTPS（`-secure`）始终设置 `Secure`；反向代理终止 HTTPS 时可显式设置 `admin-cookie-secure: true`，登录和退出 Cookie 均生效。不会根据客户端或反代头自动切换；本地 HTTP 调试时保持默认 false。退出只清理当前 cookie，不代表服务端维护了 JWT 撤销列表；轮换 JWT secret 并重启可使旧会话失效。
+成功登录只返回 cookie，不在 JSON 中直接返回 token。接口也接受 `Authorization: Bearer <JWT>`，如调用方已有有效会话 token。Cookie 为 HttpOnly、SameSite=Strict，作用路径是 Admin 前缀；原生 HTTPS（`-secure`）始终设置 `Secure`；反向代理终止 HTTPS 时可显式设置 `admin-cookie-secure: true`，登录和退出 Cookie 均生效。不会根据客户端或反代头自动切换；本地 HTTP 调试时保持默认 false。每次登录生成独立的随机会话 ID，服务端只接受当前进程记录且尚未过期的会话。退出会立即撤销当前会话，复制出的 Cookie 或 Bearer Token 同样失效，不影响其它会话。重启服务会使所有会话失效，升级后需重新登录；多实例不共享会话，Admin 请求需固定到登录实例。活跃会话最多 4096 个，过期会话在登录时回收。
 
 认证失败返回 401；非法请求常为 400；未知文件或 ID 为 404；只读模板/冲突为 409；新增成功为 201。配置 API 会暴露命令、路径和 Hook 配置中的 secret，客户端同样应妥善处理数据。
 
@@ -74,4 +74,6 @@ Admin 只提供更新查询，不在线替换或重启程序。最近检查结�
 
 登录端点按来源 IP 限流：`admin-login-limit` 默认 10，表示从首次尝试起一分钟内最多 10 次，包含成功、失败和格式错误的请求；0 显式关闭，负数拒绝启动。超过返回 429 和 `Retry-After: 60`。来源 IP 复用可信代理配置，忽略不可信来源伪造的代理头，端口变化不重置限额；同一 NAT 出口可能共享限额。来源记录最多 1024 项，满额时拒绝新来源，过期记录在需要腾出容量时清理。计数只在当前进程内保存，重启清空，多实例不共享。
 
-登录请求体最多 4 KiB，超出返回 413；多余 JSON 对象或尾部垃圾返回 400。限流和请求体上限仅针对登录端点，不覆盖所有 Admin API。当前仍没有持久化 TOTP 防重放存储。对外部署继续使用 HTTPS 和来源限制，可通过反向代理增加整体保护。不要把演示用固定密钥用于真实服务。
+登录请求体最多 4 KiB，超出返回 413；多余 JSON 对象或尾部垃圾返回 400。限流和请求体上限仅针对登录端点，不覆盖所有 Admin API。成功使用的 TOTP 时间步在有效窗口内不能再次使用，并发请求也只能成功一次。防重放记录仅保存在进程内存，重启清空，多实例不共享。对外部署继续使用 HTTPS 和来源限制，可通过反向代理增加整体保护。不要把演示用固定密钥用于真实服务。
+
+普通 HTTP 请求体默认须在 30 秒内读取完毕，可通过 `read-body-timeout` 调整（0 显式取消限制）；该期限不限制命令执行时间。慢速登录请求返回 408。调试日志对所有 Admin 路径省略请求和响应正文，凭据头脱敏；仍应只在开发时临时开启 debug。
