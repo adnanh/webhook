@@ -17,15 +17,32 @@
 
 ## Linux 实机结果复核（2026-12-04）
 
+**最新结论：Linux arm64 的 systemd 二进制验收通过。** 用户运行 test-all.sh 并显式跳过身份专项，结果目录为 `results/run-20261204-181115-6EvrUX`，保留的 VM 测试目录为 `/opt/webhook-release-test.ZUkQyn`。程序身份为 full / linux / arm64 / 1.0.0-dev，使用专用 webhook-release-test 账号。
+
+- 安装预览、安装后默认不启动/不启用、启动及 HTTP 就绪、enable/disable 和 restart 通过。
+- drain 停止等待 3 秒，日志顺序与完成标记断言通过，确认宽限期内在途任务完成。
+- expire 停止等待 10 秒，命令 PID/PGID 为 8046/8046；应用超时取消、未完成文件断言与命令进程组消失检查通过。
+- 卸载移除单元并保留配置通过。
+
+本轮没有 Go 和项目源码，root → nobody 身份专项为明确 SKIP，不能算通过；应由 CI 另行执行。该开发构建未提供精确源码 SHA，也不是签名候选版；跨平台 CI 和受信发布验收仍须分别完成。
+
+以下保留前两批日志的历史复核，当前状态以上述最新结果为准。
+
 用户在干净 Linux VM 上提供的结果确认：dry-run、安装、启动、HTTP `/status`、enable/disable、restart、stop/status 和卸载均成功。单元包含 `User=nobody`、`KillMode=mixed`、10 秒应用宽限期和 15 秒 systemd 停止预算。卸载输出 `configurationPreserved: true`。测试程序报告 `1.0.0-dev`，尚无精确提交 SHA、签名候选版身份或 root 身份切换专项结果，不能替代对应发布制品的验收。
 
 附件同时显示启动后第一次 curl 连接被拒绝；[systemd 的 Type=simple](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) 在应用初始化完成前就可能报告 active，所以以下命令已补 HTTP 就绪等待。此现象本身不能判定服务启动失败。
 
 在途退出仍待补验：日志中的 drain 于 15:39:23 完成，stop 于 15:39:26 才发生；另一组 drain 也在 stop 前结束，因此尚未证明 stop 等待了正在执行的任务。日志未出现 `/hooks/expire` 请求、宽限期耗尽或取消命令，超时终止也未验收。以下命令已补充清除旧标记、确认任务尚未结束、记录停止用时及本轮日志；不要把旧标记或历史日志当作本次通过证据。
 
+同日第二批完整日志补齐了超时取消证据：17:49:47 expire 匹配并开始执行，17:49:52 请求停止，17:50:02 应用记录 `shutdown grace expired; cancelling commands`，命令报告 `signal: killed` 后服务 `Deactivated successfully`。这确认了 10 秒应用宽限期及其后的命令取消、服务正常退出，未等到 15 秒 systemd 最终停止预算。附件未提供进程组存活检查和 must-not-finish 文件断言，子进程无残留仍缺独立证据。
+
+第二批中的 drain 请求仍因重启后 curl 连接被拒绝而未成功进入服务，不能验证在途任务在宽限期内完成。开头的 `uid=65534(nobody)` 只说明 nobody 账号存在，不是 root → nobody 命令执行专项的 PASS；该专项仍待补验。
+
 `Special user nobody configured` 是测试账号选择导致的 systemd 告警；下面的常驻服务示例改用专用的 `webhook-release-test` 账号。root → nobody 的短时身份切换专项继续使用 nobody，它不作为 systemd 常驻账号。
 
 ## 需要仓库管理员完成：签名配置
+
+2026-12-04 用户已确认以下两项在 GitHub 配置完成。本次无需重新生成或轮换密钥；工作流将校验格式、公私钥匹配与签名，候选制品仍需检查 `verified: true`。下文保留首次配置及维护时的操作说明。
 
 原因：需要管理 GitHub Actions 的 repository secret 和 variable；这些不是项目代码中的设置。
 

@@ -199,7 +199,7 @@ uploaded-files:
 
 ## Linux systemd 服务管理
 
-Linux 代码已接入原生 D-Bus 接口，所有操作由同一个 webhook 完成，无配套脚本、systemctl 或第三方 wrapper。2026-12-04 用户在干净 Linux VM 提供了安装、启停、enable/disable、restart、HTTP 状态及卸载成功结果；在途退出等待和超时取消仍需补验，具体证据边界见[正式发布验收](Release-Readiness.md#linux-实机结果复核2026-12-04)。开发机器仍为 macOS，不将本地构建或 CI 当作目标环境部署证据。
+Linux 代码已接入原生 D-Bus 接口，所有操作由同一个 webhook 完成，无配套脚本、systemctl 或第三方 wrapper。2026-12-04 用户在干净 Linux arm64 VM 的一键脚本验收通过，覆盖基础管理、HTTP 就绪、宽限期内任务完成、超时取消、命令进程组清理和卸载保留配置，具体证据边界见[正式发布验收](Release-Readiness.md#linux-实机结果复核2026-12-04)。开发机器仍为 macOS，不将本地构建或 CI 当作目标环境部署证据。
 
 在具备系统级管理权限的账号下操作；安装前准备已存在的服务用户、工作目录、可读配置与 Hook 文件，以及服务用户有权限执行的业务命令：
 
