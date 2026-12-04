@@ -4,6 +4,7 @@ package app
 
 import (
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -30,7 +31,17 @@ func TestLocalHookRuntimeWatcherCleanup(t *testing.T) {
 	if active == nil {
 		t.Fatal("watcher was not started")
 	}
-	stop()
+	// Concurrent and repeated cleanup must wait for the event loop to finish
+	// before test cleanup restores globals or another runtime starts.
+	var stopped sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		stopped.Add(1)
+		go func() {
+			defer stopped.Done()
+			stop()
+		}()
+	}
+	stopped.Wait()
 	if err := active.Add(dir); err == nil {
 		t.Fatal("watcher remained open after lifecycle cleanup")
 	}

@@ -375,15 +375,15 @@ func startHookWatcher() error {
 	return nil
 }
 
-func watchForFileChange() {
+func watchForFileChange(activeWatcher *fsnotify.Watcher) {
 	for {
 		select {
-		case event, ok := <-watcher.Events:
+		case event, ok := <-activeWatcher.Events:
 			if !ok {
 				return
 			}
 			handleHookFileEvent(event)
-		case err, ok := <-watcher.Errors:
+		case err, ok := <-activeWatcher.Errors:
 			if !ok {
 				return
 			}

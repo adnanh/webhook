@@ -13,3 +13,4 @@
 /.cache-web-dev-demo.manifest
 /vendor/
 .DS_Store
+.env

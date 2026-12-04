@@ -199,7 +199,7 @@ uploaded-files:
 
 ## Linux systemd 服务管理
 
-Linux 代码已接入原生 D-Bus 接口，所有操作由同一个 webhook 完成，无配套脚本、systemctl 或第三方 wrapper。当前开发环境为 macOS，已完成策略测试与 Linux 构建，尚需真实 Linux systemd 环境验收；不要将构建成功等同于服务安装成功。本轮没有在任何机器安装服务。
+Linux 代码已接入原生 D-Bus 接口，所有操作由同一个 webhook 完成，无配套脚本、systemctl 或第三方 wrapper。2026-12-04 用户在干净 Linux VM 提供了安装、启停、enable/disable、restart、HTTP 状态及卸载成功结果；在途退出等待和超时取消仍需补验，具体证据边界见[正式发布验收](Release-Readiness.md#linux-实机结果复核2026-12-04)。开发机器仍为 macOS，不将本地构建或 CI 当作目标环境部署证据。
 
 在具备系统级管理权限的账号下操作；安装前准备已存在的服务用户、工作目录、可读配置与 Hook 文件，以及服务用户有权限执行的业务命令：
 
@@ -229,4 +229,4 @@ webhook service uninstall
 
 仅管理 root 拥有且其他用户不可写的原始受管单元，检测到内容修改、其他加载路径、drop-in 或 socket 触发关联时拒绝接管。状态查询只读，能否以普通用户查询还取决于系统 D-Bus 与文件读取策略；变更操作要求已有 root 权限，不自动 sudo/UAC。当前不支持 macOS、OpenRC 或 Windows 服务管理。
 
-启停和重启默认最多等待 15 秒（`--timeout` 可调整），超时显示“未确认”，systemd 可能仍在继续操作。服务状态只说明进程/单元状态，结果 health 为 not-checked；它不保证 Hook 业务健康，仍需检查状态接口。卸载要求先停止服务，清理单元与相应启用关系，保留程序、配置、脚本、备份、日志及自定义运行目录。卸载后 systemd 重载失败会明确报告部分完成，不误报全部成功。
+启停和重启默认最多等待 15 秒（`--timeout` 可调整），超时显示“未确认”，systemd 可能仍在继续操作。单元使用 `Type=simple`，start/restart 返回 active 不表示 HTTP 已开始监听；依赖 HTTP 的脚本应有界轮询状态接口，通过后再发业务请求。服务状态只说明进程/单元状态，结果 health 为 not-checked；它不保证 Hook 业务健康。卸载要求先停止服务，清理单元与相应启用关系，保留程序、配置、脚本、备份、日志及自定义运行目录。卸载后 systemd 重载失败会明确报告部分完成，不误报全部成功。

@@ -18,6 +18,7 @@
 | [部署与运维](Operations.md) | 安装、TLS、Nginx、systemd、更新、排错 |
 | [systemd socket 激活](Systemd-Activation.md) | 由 systemd 持有监听 socket |
 | [开发与项目结构](Development.md) | Go Modules、vendor 的取舍、迁移、构建测试及发布 |
+| [正式发布验收](Release-Readiness.md) | 签名配置、候选版验证、Linux/systemd 与真实身份切换验收、正式发布步骤 |
 | [功能定位与演进路线](Functional-Roadmap.md) | 当前完成状态、待验收事项、功能边界、构建拆分与升级原则及历史记录 |
 
 ## 功能覆盖

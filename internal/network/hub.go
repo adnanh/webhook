@@ -27,6 +27,7 @@ var upgrader = websocket.Upgrader{
 
 type controlConn struct {
 	conn        *websocket.Conn
+	identity    string
 	services    map[string]bool
 	udpServices map[string]bool
 	hooks       map[string]HookInfo
@@ -54,14 +55,17 @@ func (c *controlConn) writeLocked(message controlMessage) error {
 }
 
 type pendingSession struct {
-	sourceID string
-	source   *websocket.Conn
-	pipe     net.Conn
-	targetID string
-	control  *controlConn
-	ready    chan *websocket.Conn
-	paired   bool
-	target   *websocket.Conn
+	sourceID       string
+	source         *websocket.Conn
+	pipe           net.Conn
+	targetID       string
+	control        *controlConn
+	sourceControl  *controlConn
+	sourceIdentity string
+	ready          chan *websocket.Conn
+	closed         chan struct{}
+	paired         bool
+	target         *websocket.Conn
 }
 
 type Hub struct {
@@ -129,29 +133,48 @@ func NewHub(cfg *HubConfig) *Hub {
 
 func (h *Hub) Close() {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.closed = true
-	for _, c := range h.controls {
-		_ = c.conn.Close()
+	if h.closed {
+		h.mu.Unlock()
+		return
 	}
-	for _, registrations := range h.shares {
+	h.closed = true
+	connections := make(map[*websocket.Conn]bool)
+	controls := make(map[*controlConn]string)
+	for id, c := range h.controls {
+		connections[c.conn] = true
+		controls[c] = id
+	}
+	for id, registrations := range h.shares {
 		for _, registration := range registrations {
+			controls[registration.control] = id
 			if registration.disconnected.IsZero() && registration.control.shareIDs != nil {
-				_ = registration.control.conn.Close()
+				connections[registration.control.conn] = true
 			}
 		}
 	}
-	for _, s := range h.sessions {
-		if s.source != nil {
-			_ = s.source.Close()
-		}
-		if s.pipe != nil {
-			_ = s.pipe.Close()
-		}
-		if s.target != nil {
-			_ = s.target.Close()
-		}
+	for id, s := range h.sessions {
+		h.closeSessionLocked(id, s)
 	}
+	for control, id := range controls {
+		h.detachControlLocked(id, control, true)
+	}
+	clear(h.shares)
+	h.mu.Unlock()
+	// Send Going Away concurrently so total shutdown is bounded independently
+	// of the number of connected nodes. Never do network writes under h.mu.
+	deadline := time.Now().Add(controlShutdownTimeout)
+	var done sync.WaitGroup
+	for conn := range connections {
+		if conn == nil {
+			continue
+		}
+		done.Add(1)
+		go func(conn *websocket.Conn) {
+			defer done.Done()
+			closeWebSocket(conn, websocket.CloseGoingAway, "hub shutting down", deadline)
+		}(conn)
+	}
+	done.Wait()
 }
 
 func (h *Hub) Handles(path string) bool {
@@ -234,6 +257,12 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request, id string, p
 	if err := conn.ReadJSON(&register); err != nil || register.Type != "register" {
 		return
 	}
+	if register.Session != "" {
+		identity, err := base64.RawURLEncoding.DecodeString(register.Session)
+		if err != nil || len(identity) != 32 {
+			return
+		}
+	}
 	services := make(map[string]bool)
 	advertised := make(map[string]bool)
 	for _, service := range register.Services {
@@ -277,7 +306,7 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request, id string, p
 			info.Version = "unknown"
 		}
 	}
-	control := &controlConn{conn: conn, services: services, udpServices: udpServices, hooks: hooks}
+	control := &controlConn{conn: conn, identity: register.Session, services: services, udpServices: udpServices, hooks: hooks}
 	if register.ShareKey != "" || register.ShareLinkID != nil || len(register.ShareNames) != 0 || register.ShareUpload {
 		key, err := base64.RawURLEncoding.DecodeString(register.ShareKey)
 		if err != nil || len(key) != sha256.Size || !h.nodes[id].AllowShareLinks || !services["files"] ||
@@ -344,19 +373,7 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request, id string, p
 	}
 	defer func() {
 		h.mu.Lock()
-		if h.controls[id] == control {
-			delete(h.controls, id)
-		}
-		now := time.Now().UTC()
-		if slot := control.shareSlot; slot != nil && slot.control == control {
-			slot.disconnected = now
-		}
-		if h.nodeControlLocked(id) == nil {
-			state := control.status
-			state.Status = "offline"
-			state.DisconnectedAt = &now
-			h.states[id] = state
-		}
+		h.detachControlLocked(id, control, false)
 		h.mu.Unlock()
 	}()
 	if ackErr != nil {
@@ -374,6 +391,11 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request, id string, p
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
+			if websocket.IsCloseError(err, websocket.CloseNormalClosure) {
+				h.mu.Lock()
+				h.detachControlLocked(id, control, true)
+				h.mu.Unlock()
+			}
 			return
 		}
 		var message controlMessage
@@ -381,7 +403,13 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request, id string, p
 			return
 		}
 		h.markSeen(id, control)
-		if message.Type == "inventory" {
+		if message.Type == "unregister" {
+			h.mu.Lock()
+			h.detachControlLocked(id, control, true)
+			h.mu.Unlock()
+			_ = control.write(controlMessage{Type: "unregistered"})
+			return
+		} else if message.Type == "inventory" {
 			hooks, valid := validateInventory(message.Hooks)
 			if !valid {
 				return
@@ -407,6 +435,10 @@ func (h *Hub) handleSource(w http.ResponseWriter, r *http.Request, id string, pr
 	}
 	h.mu.Lock()
 	control := h.serviceControlLocked(targetID, service)
+	sourceControl := h.controls[id]
+	if identity := r.Header.Get(sessionHeader); identity == "" || sourceControl == nil || sourceControl.identity != identity {
+		sourceControl = nil // Standalone Connect and older agents are connection-scoped.
+	}
 	udp := r.Header.Get(roleHeader) == udpSourceRole
 	available := !h.closed && control != nil && control.services[service] && control.udpServices[service] == udp
 	full := len(h.sessions) >= h.max
@@ -429,22 +461,19 @@ func (h *Hub) handleSource(w http.ResponseWriter, r *http.Request, id string, pr
 		return
 	}
 	sessionID := hex.EncodeToString(random[:])
-	session := &pendingSession{sourceID: id, source: conn, targetID: targetID, control: control, ready: make(chan *websocket.Conn, 1)}
+	session := &pendingSession{
+		sourceID: id, source: conn, sourceControl: sourceControl, sourceIdentity: r.Header.Get(sessionHeader),
+		targetID: targetID, control: control, ready: make(chan *websocket.Conn, 1), closed: make(chan struct{}),
+	}
 	h.mu.Lock()
-	if h.closed || len(h.sessions) >= h.max || h.serviceControlLocked(targetID, service) != control {
+	if h.closed || len(h.sessions) >= h.max || h.serviceControlLocked(targetID, service) != control ||
+		(sourceControl != nil && !h.controlActiveLocked(id, sourceControl)) {
 		h.mu.Unlock()
 		return
 	}
 	h.sessions[sessionID] = session
 	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.sessions, sessionID)
-		if session.target != nil {
-			_ = session.target.Close()
-		}
-		h.mu.Unlock()
-	}()
+	defer h.removeSession(sessionID, session)
 	openType := "open"
 	if udp {
 		openType = "open_udp"
@@ -455,6 +484,8 @@ func (h *Hub) handleSource(w http.ResponseWriter, r *http.Request, id string, pr
 	var target *websocket.Conn
 	select {
 	case target = <-session.ready:
+	case <-session.closed:
+		return
 	case <-time.After(openTimeout):
 		return
 	}

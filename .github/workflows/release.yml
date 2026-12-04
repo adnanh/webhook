@@ -56,6 +56,24 @@ jobs:
       - name: Resolve release commit
         id: commit
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Require update signing configuration
+        env:
+          UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
+          UPDATE_MANIFEST_PUBLIC_KEY: ${{ vars.UPDATE_MANIFEST_PUBLIC_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_PRIVATE_KEY" ] || [ -z "$UPDATE_MANIFEST_PUBLIC_KEY" ]; then
+            echo '::error::Signed releases require both UPDATE_SIGNING_PRIVATE_KEY and UPDATE_MANIFEST_PUBLIC_KEY'
+            exit 1
+          fi
+          python3 - <<'PY'
+          import base64, os
+          try:
+              key = base64.b64decode(os.environ['UPDATE_MANIFEST_PUBLIC_KEY'], validate=True)
+          except ValueError:
+              raise SystemExit('UPDATE_MANIFEST_PUBLIC_KEY must be Base64 of the raw 32-byte Ed25519 public key')
+          if len(key) != 32:
+              raise SystemExit('UPDATE_MANIFEST_PUBLIC_KEY must decode to 32 bytes')
+          PY
 
   test:
     needs: prepare
@@ -138,34 +156,25 @@ jobs:
           UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
           UPDATE_MANIFEST_PUBLIC_KEY: ${{ vars.UPDATE_MANIFEST_PUBLIC_KEY }}
         run: |
-          if [ -z "$UPDATE_SIGNING_PRIVATE_KEY" ] && [ -z "$UPDATE_MANIFEST_PUBLIC_KEY" ]; then
-            echo '::warning::No update signing key configured; built-in update apply will require --allow-unsigned'
-            # GitHub rejects zero-byte assets. Whitespace still represents no
-            # signature to the updater, which trims it before validation.
-            printf '\n' > dist/update-manifest.json.sig
-            printf '\n' > dist/update-manifest-v2.json.sig
-          else
-            # An incomplete/mismatched key pair must never produce a broken release.
-            if [ -z "$UPDATE_SIGNING_PRIVATE_KEY" ] || [ -z "$UPDATE_MANIFEST_PUBLIC_KEY" ]; then
-              echo '::error::Configure both UPDATE_SIGNING_PRIVATE_KEY and UPDATE_MANIFEST_PUBLIC_KEY'
-              exit 1
-            fi
-            umask 077
-            key_file="$(mktemp)"
-            sig_file="$(mktemp)"
-            trap 'rm -f "$key_file" "$sig_file"' EXIT
-            printf '%s' "$UPDATE_SIGNING_PRIVATE_KEY" > "$key_file"
-            actual_public_key="$(openssl pkey -in "$key_file" -pubout -outform DER | tail -c 32 | base64 -w 0)"
-            if [ "$actual_public_key" != "$UPDATE_MANIFEST_PUBLIC_KEY" ]; then
-              echo '::error::UPDATE_MANIFEST_PUBLIC_KEY does not match the signing private key'
-              exit 1
-            fi
-            for manifest in update-manifest.json update-manifest-v2.json; do
-              openssl pkeyutl -sign -rawin -inkey "$key_file" -in "dist/$manifest" -out "$sig_file"
-              test "$(wc -c < "$sig_file")" -eq 64
-              base64 -w 0 "$sig_file" > "dist/$manifest.sig"
-            done
+          if [ -z "$UPDATE_SIGNING_PRIVATE_KEY" ] || [ -z "$UPDATE_MANIFEST_PUBLIC_KEY" ]; then
+            echo '::error::Signed releases require both UPDATE_SIGNING_PRIVATE_KEY and UPDATE_MANIFEST_PUBLIC_KEY'
+            exit 1
           fi
+          umask 077
+          key_file="$(mktemp)"
+          sig_file="$(mktemp)"
+          trap 'rm -f "$key_file" "$sig_file"' EXIT
+          printf '%s' "$UPDATE_SIGNING_PRIVATE_KEY" > "$key_file"
+          actual_public_key="$(openssl pkey -in "$key_file" -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')"
+          if [ "$actual_public_key" != "$UPDATE_MANIFEST_PUBLIC_KEY" ]; then
+            echo '::error::UPDATE_MANIFEST_PUBLIC_KEY does not match the signing private key'
+            exit 1
+          fi
+          for manifest in update-manifest.json update-manifest-v2.json; do
+            openssl pkeyutl -sign -rawin -inkey "$key_file" -in "dist/$manifest" -out "$sig_file"
+            test "$(wc -c < "$sig_file")" -eq 64
+            base64 < "$sig_file" | tr -d '\n' > "dist/$manifest.sig"
+          done
           python3 scripts/release.py checksums --output dist
 
       - name: Publish complete GitHub release

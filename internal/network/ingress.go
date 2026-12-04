@@ -242,12 +242,7 @@ func (h *Hub) ServeHook(w http.ResponseWriter, r *http.Request, origin RequestOr
 
 func (h *Hub) removeSession(id string, session *pendingSession) {
 	h.mu.Lock()
-	if h.sessions[id] == session {
-		delete(h.sessions, id)
-	}
-	if session.target != nil {
-		_ = session.target.Close()
-	}
+	h.closeSessionLocked(id, session)
 	h.mu.Unlock()
 }
 
@@ -274,7 +269,7 @@ func (h *Hub) openControlPipe(ctx context.Context, targetID, service string, hop
 		return nil, err
 	}
 	id := hex.EncodeToString(randomBytes[:])
-	session := &pendingSession{targetID: targetID, control: control, ready: make(chan *websocket.Conn, 1)}
+	session := &pendingSession{targetID: targetID, control: control, ready: make(chan *websocket.Conn, 1), closed: make(chan struct{})}
 	h.sessions[id] = session
 	h.mu.Unlock()
 	if err := control.write(controlMessage{Type: "open", Session: id, Service: service, Hops: hops}); err != nil {
@@ -284,6 +279,8 @@ func (h *Hub) openControlPipe(ctx context.Context, targetID, service string, hop
 	var target *websocket.Conn
 	select {
 	case target = <-session.ready:
+	case <-session.closed:
+		return nil, errors.New("target disconnected")
 	case <-time.After(openTimeout):
 		h.removeSession(id, session)
 		return nil, errors.New("target connection timed out")

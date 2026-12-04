@@ -236,6 +236,66 @@ func TestStaticParams(t *testing.T) {
 	}
 }
 
+func TestNetworkAgentForwardStartsWithoutHub(t *testing.T) {
+	if !supportsNetwork {
+		t.Skip("requires network build")
+	}
+	webhook, cleanup := buildWebhook(t)
+	defer cleanup()
+	attempted := make(chan struct{}, 1)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case attempted <- struct{}{}:
+		default:
+		}
+		http.Error(w, "hub unavailable", http.StatusServiceUnavailable)
+	}))
+	defer hub.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "node.token"), []byte(strings.Repeat("x", 64)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	host, port := serverAddress(t)
+	configPath := filepath.Join(dir, "agent.yaml")
+	config := fmt.Sprintf(`mode: agent
+agent:
+  server: %s
+  id: host-proxy
+  token_file: node.token
+  services:
+    - name: ssh
+      target: host.docker.internal:22
+  allow_public_listen: true
+  forwards:
+    - listen: "0.0.0.0:%s"
+      to: dev-jasonliao/web
+  max_connections: 8
+`, "ws"+strings.TrimPrefix(hub.URL, "http"), port)
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(webhook, "-network-config", configPath)
+	cmd.Env = webhookEnv()
+	output := &buffer{}
+	cmd.Stdout, cmd.Stderr = output, output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer killAndWait(cmd)
+	select {
+	case <-attempted:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("agent did not attempt to connect to Hub: %s", output.String())
+	}
+	for i := 0; i < 2; i++ {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), time.Second)
+		if err != nil {
+			t.Fatalf("forward is not listening without Hub: %v\n%s", err, output.String())
+		}
+		_ = conn.Close()
+	}
+}
+
 func TestNetworkHubStartsWithoutHooks(t *testing.T) {
 	if !supportsNetwork {
 		t.Skip("requires network build")

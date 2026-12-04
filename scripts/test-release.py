@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Test embedded release commands offline; never call the real GitHub CLI."""
+import base64
 import hashlib
 import json
 import os
@@ -90,15 +91,64 @@ if args[:2] == ["release", "upload"]:
                 values = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
                 self.assertEqual(values, dict(tag=tag, version=tag[1:], prerelease=prerelease))
 
-    def test_unsigned_release_uploads_nonempty_placeholder_and_matching_checksum(self):
+    def signing_key(self, name):
+        if not shutil.which("openssl"):
+            self.skipTest("Ed25519 signing acceptance requires OpenSSL")
+        key = self.work / (name + ".pem")
+        public = self.work / (name + ".pub.pem")
+        result = subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)],
+                                capture_output=True, text=True, timeout=10)
+        self.assert_success(result)
+        subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout", "-out", str(public)],
+                       capture_output=True, check=True, timeout=10)
+        der = subprocess.check_output(["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"], timeout=10)
+        return dict(UPDATE_SIGNING_PRIVATE_KEY=key.read_text(),
+                    UPDATE_MANIFEST_PUBLIC_KEY=base64.b64encode(der[-32:]).decode()), public
+
+    def test_unsigned_release_is_rejected_before_build_and_signing(self):
+        for private, public in [("", ""), ("private", ""), ("", "public")]:
+            for step in ("Require update signing configuration", "Sign update manifest"):
+                with self.subTest(step=step, private=bool(private), public=bool(public)):
+                    result = self.run_step(step, UPDATE_SIGNING_PRIVATE_KEY=private,
+                                           UPDATE_MANIFEST_PUBLIC_KEY=public)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Signed releases require both", result.stdout)
+                    self.assertFalse((self.work / "dist/update-manifest.json.sig").exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_invalid_public_key_is_rejected_before_build(self):
+        for public in ("not base64!", base64.b64encode(b"x" * 31).decode(), "-----BEGIN PUBLIC KEY-----"):
+            result = self.run_step("Require update signing configuration",
+                                   UPDATE_SIGNING_PRIVATE_KEY="private", UPDATE_MANIFEST_PUBLIC_KEY=public)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("UPDATE_MANIFEST_PUBLIC_KEY", result.stdout + result.stderr)
+
+    def test_mismatched_signing_keys_are_rejected(self):
+        keys, _ = self.signing_key("first")
+        other, _ = self.signing_key("other")
+        keys["UPDATE_MANIFEST_PUBLIC_KEY"] = other["UPDATE_MANIFEST_PUBLIC_KEY"]
+        result = self.run_step("Sign update manifest", **keys)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match", result.stdout)
+        self.assertFalse((self.work / "dist/update-manifest.json.sig").exists())
+
+    def test_signed_manifests_verify_and_have_matching_checksums(self):
         dist = self.work / "dist"
         for name in ("webhook-windows-amd64.zip", "install.sh", "install.ps1", "install.cmd", "update-manifest.json", "update-manifest-v2.json"):
             (dist / name).write_text("fixture")
-        self.assert_success(self.run_step("Sign update manifest", UPDATE_SIGNING_PRIVATE_KEY="", UPDATE_MANIFEST_PUBLIC_KEY=""))
+        keys, public = self.signing_key("release")
+        self.assert_success(self.run_step("Require update signing configuration", **keys))
+        self.assert_success(self.run_step("Sign update manifest", **keys))
         for name in ("update-manifest.json", "update-manifest-v2.json"):
             signature = (dist / (name + ".sig")).read_bytes()
-            self.assertTrue(signature, "GitHub rejects zero-byte release assets")
-            self.assertEqual(signature.strip(), b"", "Unsigned placeholder must not contain a signature")
+            raw = base64.b64decode(signature, validate=True)
+            self.assertEqual(len(raw), 64)
+            raw_file = self.work / "signature.bin"
+            raw_file.write_bytes(raw)
+            verified = subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
+                                       "-inkey", str(public), "-in", str(dist / name), "-sigfile", str(raw_file)],
+                                      capture_output=True, text=True, timeout=10)
+            self.assert_success(verified)
             checksum = hashlib.sha256(signature).hexdigest()
             self.assertIn(f"{checksum}  {name}.sig", (dist / "checksums.txt").read_text())
         self.assert_success(self.run_step("Publish complete GitHub release"))

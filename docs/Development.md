@@ -26,7 +26,9 @@ scripts/                   shell / PowerShell 安装脚本
 
 按照 [Go 官方模块组织建议](https://go.dev/doc/modules/layout)，命令集中在 `cmd`，不可供其他模块导入的实现放在 `internal`，无需为了目录数量拆成多个 Go module。此仓库保持一个 go.mod，没有引入没有实际需求的 `pkg/` 或 go.work。应用层仍是进程级 CLI，使用全局 flag，不承诺作为可反复启动的库使用。
 
-模块路径为 `github.com/xtulnx/webhook`，代码中的内部 import 同步迁移到本仓库；二进制名称和配置格式继续保持兼容。来源与版本迁移见[项目说明](Project-Origin.md)。本次没有顺带升级依赖或提升最低语言版本：`go 1.21` 是兼容下限，`toolchain go1.22.0` 是工具链建议，不等于生产环境应长期使用旧工具链；推荐使用[仍受支持的稳定 Go](https://go.dev/doc/devel/release#policy)，CI 同时覆盖最低语言版本和 stable。
+模块路径为 `github.com/xtulnx/webhook`，代码中的内部 import 同步迁移到本仓库；二进制名称和配置格式继续保持兼容。来源与版本迁移见[项目说明](Project-Origin.md)。`go 1.21` 是语言兼容下限；`toolchain go1.26.11` 建议使用已修复已知标准库漏洞的工具链。生产制品应使用[仍受支持且包含安全补丁的 Go](https://go.dev/doc/devel/release#policy)，CI 的 stable 构建承担发布验证，Go 1.21 仅承担兼容性验证。
+
+WebSocket 依赖固定为官方修复提交 `d67f41855da4` 对应的伪版本 `v1.5.4-0.20240701034025-d67f41855da4`，修复 [GO-2026-6278](https://pkg.go.dev/vuln/GO-2026-6278)。当前正式标签 latest 仍为 v1.5.3，不能通过重新安装 latest 获得这项修复。其依赖带入 x/net，并按模块版本选择同步更新 x/sys；go.mod/go.sum 一起维护。
 
 ## vendor 是不是过时了？
 
@@ -103,7 +105,7 @@ python3 scripts/test-release.py
 
 发布构建按 5 个系统分组复用工具链，15 个平台分别生成 full/webhook/hub/agent，共 60 个 tar.gz；Windows 另外生成四类的 386 / amd64 / arm64 ZIP，共 12 个。Linux ARM 使用 GOARM=6（ARMv6 / ARMv7）。所有二进制禁用 CGO、使用 trimpath 并注入版本。Release 包含 checksums.txt、两份更新清单及各自签名、三个安装入口 `install.sh` / `install.ps1` / `install.cmd`，共 80 个资产。旧 `update-manifest.json` 仅引用 15 个 full tar.gz，`update-manifest-v2.json` 引用全部 60 个 tar.gz，保持历史更新器兼容。
 
-签名使用 GitHub secret `UPDATE_SIGNING_PRIVATE_KEY`（PEM Ed25519 私钥），构建使用 repository variable `UPDATE_MANIFEST_PUBLIC_KEY`（Base64 编码的原始 32 字节公钥；格式以 `internal/update` 实现为准）。私钥留在 CI secret 或独立签名系统，不能提交仓库。公私钥均未设置时发布仅含一个换行的未签名占位文件（避免 GitHub 拒绝零字节资产），并输出警告；内置 apply 默认仍需受信签名，显式 `--allow-unsigned` 才可降级安装。只配置一项或公私钥不匹配会使发布失败。
+签名使用 GitHub secret `UPDATE_SIGNING_PRIVATE_KEY`（PEM Ed25519 私钥），构建使用 repository variable `UPDATE_MANIFEST_PUBLIC_KEY`（Base64 编码的原始 32 字节公钥；格式以 `internal/update` 实现为准）。私钥留在 CI secret 或独立签名系统，不能提交仓库。正式版与预发布版都必须配置签名：缺少任一项或公钥格式不正确时，prepare 阶段直接失败；公私钥不匹配或签名失败时，拒绝公开发行。不再生成未签名占位文件。已有未签名历史制品不受此工作流变更追溯修改。
 
 发布前拒绝零字节资产，再创建草稿，全部资产上传后才公开，避免安装脚本看到不完整的 latest；正式版本显式标记为 Latest，避免历史上游 2.x tag 影响当前 1.x 版本的默认安装；带 `-rc.1` 等后缀的版本自动标为 prerelease，不参与默认 latest 安装。失败的草稿可重新运行补齐，已公开的版本拒绝覆盖，应使用新 tag 修复。工作流默认仅有 contents:read，只有 publish 任务有 contents:write。
 
@@ -125,3 +127,5 @@ go build -trimpath -ldflags='-s -w -X main.version=1.0.0' -o build/webhook ./cmd
 Linux 原生 CI 与交叉发行均已具备，真实 systemd 服务安装、启停、宽限期退出和卸载仍须在获准的隔离 Linux 环境执行，参见 [Linux systemd 服务管理](CLI-Management.md#linux-systemd-服务管理)。该验收不通过时不宣布服务部署收尾完成。
 
 发布新 tag 前跑测试、静态检查和演示，检查归档包含正确平台二进制，且已配置的签名公钥能验证发布清单。安装/更新回滚流程见[运维](Operations.md)。
+
+2026-12-03 新增独立的发布检查任务，执行四种构建的 race 与 govulncheck、前端配置表单测试，以及隔离 CI runner 上的真实 root → nobody UID/GID 切换。该任务随 Release 的可复用 CI 一起执行，失败会阻止制品构建。它不等于目标环境的 systemd 部署验收。完整手动操作与通过标准见[正式发布验收](Release-Readiness.md)。

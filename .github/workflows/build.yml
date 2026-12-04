@@ -110,3 +110,40 @@ jobs:
           sh -n scripts/install.sh
           python3 scripts/test-release.py
           python3 scripts/smoke-examples.py
+
+  release-checks:
+    name: Race, vulnerabilities, frontend and privileged identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Test frontend configuration forms
+        run: node --test internal/app/adminui/config-form.test.js
+      - name: Race checks for all binary types
+        run: |
+          for role in '' webhook hub agent; do
+            go test -race -tags "$role" ./...
+          done
+      - name: Scan reachable vulnerabilities for all binary types
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          for role in '' webhook hub agent; do
+            govulncheck -tags "$role" ./...
+          done
+      - name: Test real UID and GID switch
+        run: |
+          id nobody
+          mkdir -p build
+          go test -c -o build/identity.test ./internal/app
+          sudo ./build/identity.test -test.run '^TestCommandIdentityPrivilegedExecution$' -test.v | tee build/identity-test.log
+          grep -q '^--- PASS: TestCommandIdentityPrivilegedExecution' build/identity-test.log

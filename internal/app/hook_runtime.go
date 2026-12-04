@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 )
 
 // full retains explicit Hook sources even when running a Hub. Only the default
@@ -39,9 +40,17 @@ func (h localHookRuntime) start() (func(), error) {
 			log.Fatal("error creating hooks watcher: ", err)
 		}
 		activeWatcher := watcher
-		stopWatcher = func() { _ = activeWatcher.Close() }
-		go watchForFileChange()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			watchForFileChange(activeWatcher)
+		}()
+		stopWatcher = func() {
+			_ = activeWatcher.Close()
+			<-done
+		}
 	}
 	*httpMethods = strings.ToUpper(strings.ReplaceAll(*httpMethods, " ", ""))
-	return func() { stopWatcher(); stopControl() }, nil
+	var stopOnce sync.Once
+	return func() { stopOnce.Do(func() { stopWatcher(); stopControl() }) }, nil
 }

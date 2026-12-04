@@ -225,7 +225,7 @@ func TestDirectoryWatcherHandlesAddAndRemove(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() {
-		watchForFileChange()
+		watchForFileChange(watcher)
 		close(done)
 	}()
 

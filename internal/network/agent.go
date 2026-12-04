@@ -42,6 +42,7 @@ type Agent struct {
 	shareLinkID *string
 	shareNames  []string
 	shareReady  func(string)
+	controlID   string
 }
 
 var errShareLinksDenied = errors.New("hub denied share links; enable allow_share_links for this node")
@@ -184,10 +185,15 @@ func RunAgent(ctx context.Context, cfg *AgentConfig, options ...AgentOptions) er
 }
 
 func newAgent(cfg *AgentConfig) (*Agent, error) {
+	var identity [32]byte
+	if _, err := cryptorand.Read(identity[:]); err != nil {
+		return nil, fmt.Errorf("generate control connection identity: %w", err)
+	}
 	a := &Agent{
-		cfg:      cfg,
-		services: make(map[string]Service),
-		sem:      make(chan struct{}, cfg.MaxConnections),
+		controlID: base64.RawURLEncoding.EncodeToString(identity[:]),
+		cfg:       cfg,
+		services:  make(map[string]Service),
+		sem:       make(chan struct{}, cfg.MaxConnections),
 		dialer: websocket.Dialer{
 			Proxy:            http.ProxyFromEnvironment,
 			HandshakeTimeout: 10 * time.Second,
@@ -217,6 +223,11 @@ func newAgent(cfg *AgentConfig) (*Agent, error) {
 }
 
 func (a *Agent) openWebSocket(ctx context.Context, path, role, destination, session string) (*websocket.Conn, error) {
+	if role == "source" || role == udpSourceRole {
+		// The existing signed session header also binds forwarding streams to
+		// this process, without confusing other agents using the same node ID.
+		session = a.controlID
+	}
 	nonce, err := newNonce()
 	if err != nil {
 		return nil, fmt.Errorf("generate connection nonce: %w", err)
@@ -259,15 +270,15 @@ func (a *Agent) control(ctx context.Context) error {
 		return err
 	}
 	defer conn.Close()
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-stop:
-		}
-	}()
+	sessionCtx, cancelSessions := context.WithCancel(ctx)
+	defer cancelSessions()
+	var writeMu sync.Mutex
+	write := func(message controlMessage) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		return conn.WriteJSON(message)
+	}
 	services := make([]string, 0, len(a.cfg.Services))
 	var udpServices []string
 	for _, service := range a.cfg.Services {
@@ -280,8 +291,8 @@ func (a *Agent) control(ctx context.Context) error {
 	if a.hooks != nil {
 		inventory = a.hooks()
 	}
-	if err := conn.WriteJSON(controlMessage{
-		Info: &a.info, Type: "register", Services: services, UDPServices: udpServices, Hooks: inventory,
+	if err := write(controlMessage{
+		Info: &a.info, Type: "register", Session: a.controlID, Services: services, UDPServices: udpServices, Hooks: inventory,
 		ShareKey:    base64.RawURLEncoding.EncodeToString(a.shareKey),
 		ShareBasic:  a.shareBasic,
 		ShareUpload: a.shareUpload,
@@ -290,6 +301,34 @@ func (a *Agent) control(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	stop := make(chan struct{})
+	unregistered := make(chan struct{})
+	shutdownDone := make(chan struct{})
+	var writers sync.WaitGroup
+	go func() {
+		defer close(shutdownDone)
+		select {
+		case <-ctx.Done():
+			// Closing the socket on timeout also interrupts an inventory writer
+			// holding writeMu. A dead peer cannot hold process exit indefinitely.
+			timer := time.AfterFunc(controlShutdownTimeout, func() { _ = conn.Close() })
+			defer timer.Stop()
+			if err := write(controlMessage{Type: "unregister"}); err == nil {
+				select {
+				case <-unregistered:
+				case <-stop:
+				}
+			}
+			_ = conn.Close()
+		case <-stop:
+		}
+	}()
+	defer func() {
+		close(stop)
+		_ = conn.Close()
+		<-shutdownDone
+		writers.Wait()
+	}()
 	conn.SetReadLimit(controlLimit)
 	if len(a.shareKey) > 0 {
 		_ = conn.SetReadDeadline(time.Now().Add(openTimeout))
@@ -315,7 +354,9 @@ func (a *Agent) control(ctx context.Context) error {
 		}
 	}
 	if a.hooks != nil {
+		writers.Add(1)
 		go func() {
+			defer writers.Done()
 			ticker := time.NewTicker(2 * time.Second)
 			defer ticker.Stop()
 			last := inventory
@@ -328,8 +369,7 @@ func (a *Agent) control(ctx context.Context) error {
 					if reflect.DeepEqual(next, last) {
 						continue
 					}
-					_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-					if err := conn.WriteJSON(controlMessage{Type: "inventory", Hooks: next}); err != nil {
+					if err := write(controlMessage{Type: "inventory", Hooks: next}); err != nil {
 						_ = conn.Close()
 						return
 					}
@@ -347,10 +387,20 @@ func (a *Agent) control(ctx context.Context) error {
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
+			if ctx.Err() != nil {
+				log.Printf("network hub did not confirm unregister; an old or unreachable hub may retain the reconnect reservation")
+			}
 			return err
 		}
 		var message controlMessage
-		if err := json.Unmarshal(data, &message); err != nil || (message.Type != "open" && message.Type != "open_udp") || message.Session == "" || !validName(message.Service) {
+		if err := json.Unmarshal(data, &message); err != nil {
+			return errors.New("invalid control message")
+		}
+		if message.Type == "unregistered" && ctx.Err() != nil {
+			close(unregistered)
+			return nil
+		}
+		if (message.Type != "open" && message.Type != "open_udp") || message.Session == "" || !validName(message.Service) {
 			return errors.New("invalid control message")
 		}
 		target, exists := a.services[message.Service]
@@ -364,7 +414,7 @@ func (a *Agent) control(ctx context.Context) error {
 		go func() {
 			defer a.wg.Done()
 			defer a.release()
-			a.handleTarget(ctx, message.Session, target, message.Hops)
+			a.handleTarget(sessionCtx, message.Session, target, message.Hops)
 		}()
 	}
 }

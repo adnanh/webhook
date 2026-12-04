@@ -16,7 +16,7 @@ BUILD_ID ?= t$(shell date -u +%Y%m%d%H%M%S)
 VERSION_FLAGS = $(if $(VERSION),-X main.version=$(VERSION))
 
 .DEFAULT_GOAL := help
-.PHONY: help all check-type build build-dev install test vet deps tidy clean release release-all release-linux release-linux-x86 release-windows demo smoke
+.PHONY: help all check-type build build-dev install test vet deps tidy clean release release-all release-linux release-linux-x86 release-linux-arm64 release-windows demo smoke
 
 help: ## 显示可用命令
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "%-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -68,6 +68,9 @@ release-linux: ## 为 Linux 打包
 
 release-linux-x86: ## 为 Linux amd64 打包（兼容已有命令）
 	$(MAKE) release OS=linux ARCHS=amd64
+
+release-linux-arm64: ## 为 Linux arm64 打包
+	$(MAKE) release OS=linux ARCHS=arm64
 
 release-windows: ## 为 Windows 打包
 	$(MAKE) release OS=windows
