@@ -33,6 +33,44 @@ type configAdmin struct {
 	limiter   adminLoginLimiter
 }
 
+// HTTP Shutdown waits over five seconds before treating a preconnection as
+// idle. Close sockets which have not entered a handler before starting our
+// five-second graceful shutdown, while preserving active configuration writes.
+type configAdminConnections struct {
+	mu       sync.Mutex
+	pending  map[net.Conn]struct{}
+	stopping bool
+}
+
+func (c *configAdminConnections) state(conn net.Conn, state http.ConnState) {
+	c.mu.Lock()
+	reject := state == http.StateNew && c.stopping
+	if state == http.StateNew && !reject {
+		if c.pending == nil {
+			c.pending = make(map[net.Conn]struct{})
+		}
+		c.pending[conn] = struct{}{}
+	} else {
+		delete(c.pending, conn)
+	}
+	c.mu.Unlock()
+	if reject {
+		_ = conn.Close()
+	}
+}
+
+func (c *configAdminConnections) closeNew() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopping = true
+	for conn := range c.pending {
+		// Keep the state transition serialized until the socket is closed:
+		// it must not become an active handler between selection and Close.
+		_ = conn.Close()
+	}
+	clear(c.pending)
+}
+
 func runConfigAdminCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("webhook config admin", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -99,7 +137,8 @@ func runConfigAdminCommand(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	defer ln.Close()
-	server := &http.Server{Handler: s.handler(ln.Addr().String()), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	connections := &configAdminConnections{}
+	server := &http.Server{Handler: s.handler(ln.Addr().String()), ConnState: connections.state, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, configAdminTerminateSignal())
 	defer stop()
 	fmt.Fprintf(stdout, "配置后台：http://%s%s/\n临时访问令牌：%s\n总配置：%s\nHook 路径基准：%s\n仅编辑文件，不执行 Hook 或启动业务服务；Ctrl+C 退出。\n", ln.Addr(), configAdminBase, s.token, path, base)
@@ -111,6 +150,7 @@ func runConfigAdminCommand(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 	case <-ctx.Done():
+		connections.closeNew()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {

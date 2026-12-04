@@ -6,6 +6,10 @@
 
 ## 代码侧检查
 
+rc.2 的发行 CI 在 TestConfigAdminCLI 的退出检查受阻，build/publish 未执行。已用“建立 TCP 预连接但不发送完整 HTTP 请求后 Ctrl+C”复现同样的 5 秒超时；Go 的 Shutdown 对 StateNew 连接的等待会超过临时后台的 5 秒退出预算。修复在退出前清理尚未进入请求处理的连接，并保留活跃请求的正常收尾。回归包含预连接、半截请求头和活跃请求完成，退出预算不变。后续使用新候选 tag v1.0.0-rc.3，不移动已推送的 rc.2。
+
+修复后 macOS 本机全仓 race 通过；退出专项在 full 下重复 20 次、webhook 下重复 10 次均通过，两种构建的 vet 通过。远端 Linux 发行任务仍需在推送新 tag 后确认，不能以本机通过代替远端状态。
+
 - watcher 停止时等待事件 goroutine 退出，重复及并发停止只执行一次清理。
 - WebSocket 固定到官方安全修复提交；工具链建议为 Go 1.26.11，保留 Go 1.21 语言兼容检查。
 - CI 的独立发布检查覆盖四种构建的 race、符号可达漏洞扫描、前端表单，以及原生 Linux runner 上的 root → nobody 身份切换。

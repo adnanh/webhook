@@ -117,6 +117,21 @@ func TestConfigAdminCLI(t *testing.T) {
 		}
 	}
 	if runtime.GOOS != "windows" {
+		// Browsers and transports can preconnect without sending an HTTP
+		// request. These sockets must not consume the Admin shutdown budget.
+		preconnect, err := net.DialTimeout("tcp", strings.TrimPrefix(base, "http://"), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer preconnect.Close()
+		partial, err := net.DialTimeout("tcp", strings.TrimPrefix(base, "http://"), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer partial.Close()
+		if _, err := partial.Write([]byte("GET /admin/ HTTP/1.1\r\nHost:")); err != nil {
+			t.Fatal(err)
+		}
 		if err := cmd.Process.Signal(os.Interrupt); err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +140,7 @@ func TestConfigAdminCLI(t *testing.T) {
 		select {
 		case err := <-done:
 			if err != nil {
-				t.Fatalf("temporary Admin did not shut down cleanly: %v", err)
+				t.Fatalf("temporary Admin did not shut down cleanly: %v\n%s", err, output.String())
 			}
 		case <-time.After(6 * time.Second):
 			t.Fatal("temporary Admin did not exit on interrupt")
