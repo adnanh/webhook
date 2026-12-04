@@ -35,7 +35,7 @@ jobs:
             go-version: '1.21.x'
           - os: ubuntu-latest
             go-version: stable
-          - os: macos-latest
+          - os: macos-15
             go-version: stable
           - os: windows-latest
             go-version: stable
