@@ -78,6 +78,12 @@ func (r *Request) ParseHeaders(headers map[string][]string) {
 			r.Headers[k] = v[0]
 		}
 	}
+
+	if r.RawRequest != nil && r.RawRequest.Host != "" {
+		if _, ok := r.Headers["Host"]; !ok {
+			r.Headers["Host"] = r.RawRequest.Host
+		}
+	}
 }
 
 func (r *Request) ParseQuery(query map[string][]string) {
