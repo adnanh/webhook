@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/adnanh/webhook/internal/hook"
@@ -59,6 +60,7 @@ var (
 	watcher *fsnotify.Watcher
 	signals chan os.Signal
 	pidFile *pidfile.PIDFile
+	logFile *logFileWriter
 	setUID  = 0
 	setGID  = 0
 	socket  = ""
@@ -151,12 +153,14 @@ func main() {
 	}
 
 	if *logPath != "" {
-		file, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
+		var err error
+		logFile, err = newLogFileWriter(*logPath)
 		if err != nil {
 			logQueue = append(logQueue, fmt.Sprintf("error opening log file %q: %v", *logPath, err))
 			// we'll bail out below
 		} else {
-			log.SetOutput(file)
+			defer logFile.Close()
+			log.SetOutput(logFile)
 		}
 	}
 
@@ -799,4 +803,70 @@ func makeBaseURL(prefix *string) string {
 	}
 
 	return "/" + *prefix
+}
+
+type logFileWriter struct {
+	mu   sync.Mutex
+	path string
+	file *os.File
+}
+
+func newLogFileWriter(path string) (*logFileWriter, error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
+	if err != nil {
+		return nil, err
+	}
+
+	return &logFileWriter{
+		path: path,
+		file: file,
+	}, nil
+}
+
+func (w *logFileWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.file.Write(p)
+}
+
+func (w *logFileWriter) Reopen() error {
+	file, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
+	if err != nil {
+		return err
+	}
+
+	w.mu.Lock()
+	old := w.file
+	w.file = file
+	w.mu.Unlock()
+
+	if old != nil {
+		return old.Close()
+	}
+
+	return nil
+}
+
+func (w *logFileWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.file == nil {
+		return nil
+	}
+
+	err := w.file.Close()
+	w.file = nil
+	return err
+}
+
+func reopenLogFile() {
+	if logFile == nil {
+		return
+	}
+
+	if err := logFile.Reopen(); err != nil {
+		log.Printf("error reopening log file %q: %v", logFile.path, err)
+	}
 }
