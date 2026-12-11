@@ -51,7 +51,7 @@ func Dumper(w io.Writer) func(http.Handler) http.Handler {
 
 			// Dump Response
 
-			dupper := &responseDupper{ResponseWriter: rw, Buffer: &bytes.Buffer{}}
+			dupper := &responseDupper{ResponseWriter: rw, Buffer: &bytes.Buffer{}, Status: http.StatusOK}
 			h.ServeHTTP(dupper, r)
 
 			// Response Status
@@ -86,6 +86,9 @@ func Dumper(w io.Writer) func(http.Handler) http.Handler {
 
 // Write writes the data to the buffer and connection as part of an HTTP reply.
 func (r *responseDupper) Write(b []byte) (int, error) {
+	if r.Status == 0 {
+		r.Status = http.StatusOK
+	}
 	r.Buffer.Write(b)
 	return r.ResponseWriter.Write(b)
 }
