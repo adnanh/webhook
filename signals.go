@@ -35,6 +35,7 @@ func watchForSignals() {
 
 		case syscall.SIGHUP:
 			log.Println("caught HUP signal")
+			reopenLogFile()
 			reloadAllHooks()
 
 		case os.Interrupt, syscall.SIGTERM:
