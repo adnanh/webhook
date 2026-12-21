@@ -438,6 +438,7 @@ type Argument struct {
 	Name         string `json:"name,omitempty"`
 	EnvName      string `json:"envname,omitempty"`
 	Base64Decode bool   `json:"base64decode,omitempty"`
+	Default      string `json:"default,omitempty" yaml:"default,omitempty"`
 }
 
 // Get Argument method returns the value for the Argument's key name
@@ -646,7 +647,11 @@ func (h *Hook) ExtractCommandArguments(r *Request) ([]string, []error) {
 
 	for i := range h.PassArgumentsToCommand {
 		arg, err := h.PassArgumentsToCommand[i].Get(r)
-		if err != nil {
+		if err != nil || arg == "" {
+			if h.PassArgumentsToCommand[i].Default != "" {
+				args = append(args, h.PassArgumentsToCommand[i].Default)
+				continue
+			}
 			args = append(args, "")
 			errors = append(errors, &ArgumentError{h.PassArgumentsToCommand[i]})
 			continue
