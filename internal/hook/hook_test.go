@@ -726,3 +726,60 @@ func TestCompare(t *testing.T) {
 		}
 	}
 }
+
+var hookExtractCommandArgumentsDefaultTests = []struct {
+	exec                    string
+	args                    []Argument
+	headers, query, payload map[string]interface{}
+	value                   []string
+	ok                      bool
+}{
+	// Payload field missing: fall back to Default
+	{
+		"test",
+		[]Argument{{Source: "payload", Name: "limit", Default: "50"}},
+		nil, nil, map[string]interface{}{"name": "alice"},
+		[]string{"test", "50"},
+		true,
+	},
+	// Payload field present: payload value takes precedence over Default
+	{
+		"test",
+		[]Argument{{Source: "payload", Name: "limit", Default: "50"}},
+		nil, nil, map[string]interface{}{"limit": "100"},
+		[]string{"test", "100"},
+		true,
+	},
+	// No Default and extraction fails: keep original behavior (empty string + error)
+	{
+		"fail",
+		[]Argument{{Source: "payload", Name: "limit"}},
+		nil, nil, map[string]interface{}{},
+		[]string{"fail", ""},
+		false,
+	},
+	// Field exists but is an empty string: fall back to Default
+	{
+		"test",
+		[]Argument{{Source: "payload", Name: "limit", Default: "50"}},
+		nil, nil, map[string]interface{}{"limit": ""},
+		[]string{"test", "50"},
+		true,
+	},
+}
+
+func TestHookExtractCommandArgumentsDefault(t *testing.T) {
+	for _, tt := range hookExtractCommandArgumentsDefaultTests {
+		h := &Hook{ExecuteCommand: tt.exec, PassArgumentsToCommand: tt.args}
+		r := &Request{
+			Headers: tt.headers,
+			Query:   tt.query,
+			Payload: tt.payload,
+		}
+		value, err := h.ExtractCommandArguments(r)
+		if (err == nil) != tt.ok || !reflect.DeepEqual(value, tt.value) {
+			t.Errorf("failed to extract args with default {cmd=%q, args=%v}:\nexpected %#v, ok: %v\ngot %#v, ok: %v",
+				tt.exec, tt.args, tt.value, tt.ok, value, (err == nil))
+		}
+	}
+}
