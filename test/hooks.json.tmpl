@@ -423,6 +423,28 @@
     "include-command-output-in-response-on-error": true
   },
   {
+    "id": "stdout-only",
+    "execute-command": "{{ .Hookecho }}",
+    "pass-arguments-to-command": [{"source": "string", "name": "exit=0"}],
+    "include-command-output-in-response": true,
+    "exclude-command-stderr-from-response": true
+  },
+  {
+    "id": "stdout-only-on-error",
+    "execute-command": "{{ .Hookecho }}",
+    "pass-arguments-to-command": [{"source": "string", "name": "exit=1"}],
+    "include-command-output-in-response": true,
+    "include-command-output-in-response-on-error": true,
+    "exclude-command-stderr-from-response": true
+  },
+  {
+    "id": "stdout-only-generic-error",
+    "execute-command": "{{ .Hookecho }}",
+    "pass-arguments-to-command": [{"source": "string", "name": "exit=1"}],
+    "include-command-output-in-response": true,
+    "exclude-command-stderr-from-response": true
+  },
+  {
     "id": "request-source",
     "pass-arguments-to-command": [
       {

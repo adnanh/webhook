@@ -32,6 +32,7 @@ func main() {
 			fmt.Printf("Exit code %s not an int!", exit_code_str)
 			os.Exit(-1)
 		}
+		fmt.Fprintln(os.Stderr, "diagnostic")
 		os.Exit(exit_code)
 	}
 }
