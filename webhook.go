@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/tls"
 	"encoding/json"
 	"flag"
@@ -631,7 +632,21 @@ func handleHook(h *hook.Hook, r *hook.Request) (string, error) {
 
 	log.Printf("[%s] executing %s (%s) with arguments %q and environment %s using %s as cwd\n", r.ID, h.ExecuteCommand, cmd.Path, cmd.Args, envs, cmd.Dir)
 
-	out, err := cmd.CombinedOutput()
+	var out []byte
+	if h.CaptureCommandOutput && h.ExcludeCommandStderrFromResponse {
+		var stderr bytes.Buffer
+		// Leaving Stderr nil would make Output capture diagnostics on failure.
+		cmd.Stderr = ioutil.Discard
+		if *verbose {
+			cmd.Stderr = &stderr
+		}
+		out, err = cmd.Output()
+		if stderr.Len() > 0 {
+			log.Printf("[%s] command stderr: %s\n", r.ID, stderr.Bytes())
+		}
+	} else {
+		out, err = cmd.CombinedOutput()
+	}
 
 	log.Printf("[%s] command output: %s\n", r.ID, out)
 

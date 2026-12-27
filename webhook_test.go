@@ -1176,11 +1176,12 @@ env: HOOK_head_commit.timestamp=2013-03-12T08:14:29-07:00
 
 	// test capturing command output
 	{"don't capture output on success by default", "capture-command-output-on-success-not-by-default", nil, "POST", nil, "application/json", `{}`, false, http.StatusOK, ``, ``},
-	{"capture output on success with flag set", "capture-command-output-on-success-yes-with-flag", nil, "POST", nil, "application/json", `{}`, false, http.StatusOK, `arg: exit=0
-`, ``},
+	{"capture output on success with flag set", "capture-command-output-on-success-yes-with-flag", nil, "POST", nil, "application/json", `{}`, false, http.StatusOK, `^arg: exit=0\ndiagnostic\n$`, ``},
 	{"don't capture output on error by default", "capture-command-output-on-error-not-by-default", nil, "POST", nil, "application/json", `{}`, false, http.StatusInternalServerError, `Error occurred while executing the hook's command. Please check your logs for more details.`, ``},
-	{"capture output on error with extra flag set", "capture-command-output-on-error-yes-with-extra-flag", nil, "POST", nil, "application/json", `{}`, false, http.StatusInternalServerError, `arg: exit=1
-`, ``},
+	{"capture output on error with extra flag set", "capture-command-output-on-error-yes-with-extra-flag", nil, "POST", nil, "application/json", `{}`, false, http.StatusInternalServerError, `^arg: exit=1\ndiagnostic\n$`, ``},
+	{"exclude stderr on success", "stdout-only", nil, "POST", nil, "application/json", `{}`, false, http.StatusOK, `^arg: exit=0\n$`, `command stderr: diagnostic`},
+	{"exclude stderr on error", "stdout-only-on-error", nil, "POST", nil, "application/json", `{}`, false, http.StatusInternalServerError, `^arg: exit=1\n$`, `command stderr: diagnostic`},
+	{"exclude stderr without enabling error output", "stdout-only-generic-error", nil, "POST", nil, "application/json", `{}`, false, http.StatusInternalServerError, `^Error occurred while executing the hook's command\. Please check your logs for more details\.$`, `command stderr: diagnostic`},
 
 	// Check logs
 	{"static params should pass", "static-params-ok", nil, "POST", nil, "application/json", `{}`, false, http.StatusOK, "arg: passed\n", `(?s)command output: arg: passed`},
