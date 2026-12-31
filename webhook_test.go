@@ -68,6 +68,43 @@ func TestStaticParams(t *testing.T) {
 	}
 }
 
+func TestPassStdinToCommand(t *testing.T) {
+	hookecho, cleanupHookecho := buildHookecho(t)
+	defer cleanupHookecho()
+
+	h := &hook.Hook{
+		ID:                   "stdin-test",
+		ExecuteCommand:       hookecho,
+		CaptureCommandOutput: true,
+		PassStdinToCommand: []hook.Argument{
+			{Source: hook.SourcePayload, Name: "key"},
+			{Source: hook.SourceString, Name: "hello", EnvName: "greeting"},
+			{Source: hook.SourcePayload, Name: "encoded", Base64Decode: true},
+			{Source: hook.SourceRawRequestBody},
+			{Source: hook.SourceEntirePayload},
+		},
+	}
+
+	b := &bytes.Buffer{}
+	origLog := log.Writer()
+	log.SetOutput(b)
+	defer log.SetOutput(origLog)
+
+	r := &hook.Request{
+		ID:      "test-stdin",
+		Payload: map[string]interface{}{"key": "secret-val", "encoded": "ZGVjb2RlZA=="},
+		Body:    []byte("raw-body"),
+	}
+	out, err := handleHook(h, r)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	want := "stdin: {\"encoded\":\"decoded\",\"entire-payload\":{\"encoded\":\"ZGVjb2RlZA==\",\"key\":\"secret-val\"},\"greeting\":\"hello\",\"key\":\"secret-val\",\"raw-request-body\":\"raw-body\"}\n"
+	if out != want {
+		t.Fatalf("output = %q, want %q", out, want)
+	}
+}
+
 func TestWebhook(t *testing.T) {
 	hookecho, cleanupHookecho := buildHookecho(t)
 	defer cleanupHookecho()
@@ -1186,6 +1223,12 @@ env: HOOK_head_commit.timestamp=2013-03-12T08:14:29-07:00
 	{"static params should pass", "static-params-ok", nil, "POST", nil, "application/json", `{}`, false, http.StatusOK, "arg: passed\n", `(?s)command output: arg: passed`},
 	{"command with space logs warning", "warn-on-space", nil, "POST", nil, "application/json", `{}`, false, http.StatusInternalServerError, "Error occurred while executing the hook's command. Please check your logs for more details.", `(?s)error in exec:.*use 'pass[-]arguments[-]to[-]command' to specify args`},
 	{"unsupported content type error", "github", nil, "POST", map[string]string{"Content-Type": "nonexistent/format"}, "application/json", `{}`, false, http.StatusBadRequest, `Hook rules were not satisfied.`, `(?s)error parsing body payload due to unsupported content type header:`},
+
+	// Pass stdin to command
+	{"pass stdin single entire-payload", "pass-stdin-single", nil, "POST", nil, "application/json", `{"foo":"bar"}`, false, http.StatusOK, "stdin: {\"foo\":\"bar\"}\n", ``},
+	{"pass stdin multiple values as json", "pass-stdin-multi", nil, "POST", nil, "application/json", `{"something":"secret"}`, false, http.StatusOK, "stdin: {\"note\":\"blah blah\",\"something\":\"secret\"}\n", ``},
+	{"pass stdin single raw-request-body", "pass-stdin-raw-body", nil, "POST", nil, "text/plain", "raw line 1\nraw line 2", false, http.StatusOK, "stdin: raw line 1\nraw line 2\n", ``},
+	{"pass stdin single base64decode", "pass-stdin-base64", nil, "POST", nil, "application/json", `{"encoded":"aGVsbG8td29ybGQ="}`, false, http.StatusOK, "stdin: hello-world\n", ``},
 }
 
 // buffer provides a concurrency-safe bytes.Buffer to tests above.

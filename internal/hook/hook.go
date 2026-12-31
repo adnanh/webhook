@@ -25,6 +25,7 @@ import (
 	"strings"
 	"text/template"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ghodss/yaml"
 )
@@ -574,6 +575,7 @@ type Hook struct {
 	PassEnvironmentToCommand            []Argument      `json:"pass-environment-to-command,omitempty"`
 	PassArgumentsToCommand              []Argument      `json:"pass-arguments-to-command,omitempty"`
 	PassFileToCommand                   []Argument      `json:"pass-file-to-command,omitempty"`
+	PassStdinToCommand                  []Argument      `json:"pass-stdin-to-command,omitempty"`
 	JSONStringParameters                []Argument      `json:"parse-parameters-as-json,omitempty"`
 	TriggerRule                         *Rules          `json:"trigger-rule,omitempty"`
 	TriggerRuleMismatchHttpResponseCode int             `json:"trigger-rule-mismatch-http-response-code,omitempty"`
@@ -736,6 +738,99 @@ func (h *Hook) ExtractCommandArgumentsForFile(r *Request) ([]FileParameter, []er
 	}
 
 	return args, nil
+}
+
+// ExtractCommandArgumentsForStdin extracts values specified in PassStdinToCommand
+// to be passed to the executed command via standard input. When a single entry is
+// configured, its extracted bytes are returned directly. When multiple entries
+// are configured, they are encoded as a JSON object keyed by envname, name, or
+// source.
+func (h *Hook) ExtractCommandArgumentsForStdin(r *Request) ([]byte, []error) {
+	if len(h.PassStdinToCommand) == 0 {
+		return nil, nil
+	}
+
+	if len(h.PassStdinToCommand) == 1 {
+		data, err := decodeStdinArgument(h.PassStdinToCommand[0], r)
+		if err != nil {
+			return nil, []error{err}
+		}
+		return data, nil
+	}
+
+	var errs []error
+	values := make(map[string]any, len(h.PassStdinToCommand))
+	seen := make(map[string]struct{}, len(h.PassStdinToCommand))
+	for i := range h.PassStdinToCommand {
+		arg := h.PassStdinToCommand[i]
+		key := stdinKey(arg)
+		if _, dup := seen[key]; dup {
+			errs = append(errs, fmt.Errorf("duplicate stdin key %q", key))
+			continue
+		}
+		seen[key] = struct{}{}
+
+		data, err := decodeStdinArgument(arg, r)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+
+		if !arg.Base64Decode && isJSONSource(arg.Source) && json.Valid(data) {
+			values[key] = json.RawMessage(data)
+			continue
+		}
+
+		if !utf8.Valid(data) {
+			errs = append(errs, fmt.Errorf("stdin value for key %q is not valid UTF-8", key))
+			continue
+		}
+
+		values[key] = string(data)
+	}
+
+	if len(values) == 0 {
+		return nil, errs
+	}
+
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		errs = append(errs, err)
+		return nil, errs
+	}
+
+	return encoded, errs
+}
+
+func isJSONSource(source string) bool {
+	return source == SourceEntirePayload || source == SourceEntireQuery || source == SourceEntireHeaders
+}
+
+func decodeStdinArgument(arg Argument, r *Request) ([]byte, error) {
+	val, err := arg.Get(r)
+	if err != nil {
+		return nil, &ArgumentError{arg}
+	}
+
+	if arg.Base64Decode {
+		dec, err := base64.StdEncoding.DecodeString(val)
+		if err != nil {
+			return nil, &ParseError{err}
+		}
+		return dec, nil
+	}
+
+	return []byte(val), nil
+}
+
+func stdinKey(arg Argument) string {
+	if arg.EnvName != "" {
+		return arg.EnvName
+	}
+	if arg.Name != "" {
+		return arg.Name
+	}
+	return arg.Source
 }
 
 // Hooks is an array of Hook objects
