@@ -314,3 +314,37 @@
           name: X-Hub-Signature
         secret: mysecret
         type: payload-hmac-sha1
+
+- id: pass-stdin-single
+  include-command-output-in-response: true
+  execute-command: '{{ .Hookecho }}'
+  command-working-directory: /
+  pass-stdin-to-command:
+  - source: entire-payload
+
+- id: pass-stdin-multi
+  include-command-output-in-response: true
+  execute-command: '{{ .Hookecho }}'
+  command-working-directory: /
+  pass-stdin-to-command:
+  - source: payload
+    name: something
+  - source: string
+    name: blah blah
+    envname: note
+
+- id: pass-stdin-raw-body
+  include-command-output-in-response: true
+  execute-command: '{{ .Hookecho }}'
+  command-working-directory: /
+  pass-stdin-to-command:
+  - source: raw-request-body
+
+- id: pass-stdin-base64
+  include-command-output-in-response: true
+  execute-command: '{{ .Hookecho }}'
+  command-working-directory: /
+  pass-stdin-to-command:
+  - source: payload
+    name: encoded
+    base64decode: true

@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -23,6 +24,10 @@ func main() {
 
 	if len(env) > 0 {
 		fmt.Printf("env: %s\n", strings.Join(env, " "))
+	}
+
+	if stdin, err := io.ReadAll(os.Stdin); err == nil && len(stdin) > 0 {
+		fmt.Printf("stdin: %s\n", stdin)
 	}
 
 	if (len(os.Args) > 1) && (strings.HasPrefix(os.Args[1], "exit=")) {

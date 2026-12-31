@@ -554,5 +554,57 @@
         }
       ]
     }
+  },
+  {
+    "id": "pass-stdin-single",
+    "execute-command": "{{ .Hookecho }}",
+    "command-working-directory": "/",
+    "include-command-output-in-response": true,
+    "pass-stdin-to-command": [
+      {
+        "source": "entire-payload"
+      }
+    ]
+  },
+  {
+    "id": "pass-stdin-multi",
+    "execute-command": "{{ .Hookecho }}",
+    "command-working-directory": "/",
+    "include-command-output-in-response": true,
+    "pass-stdin-to-command": [
+      {
+        "source": "payload",
+        "name": "something"
+      },
+      {
+        "source": "string",
+        "name": "blah blah",
+        "envname": "note"
+      }
+    ]
+  },
+  {
+    "id": "pass-stdin-raw-body",
+    "execute-command": "{{ .Hookecho }}",
+    "command-working-directory": "/",
+    "include-command-output-in-response": true,
+    "pass-stdin-to-command": [
+      {
+        "source": "raw-request-body"
+      }
+    ]
+  },
+  {
+    "id": "pass-stdin-base64",
+    "execute-command": "{{ .Hookecho }}",
+    "command-working-directory": "/",
+    "include-command-output-in-response": true,
+    "pass-stdin-to-command": [
+      {
+        "source": "payload",
+        "name": "encoded",
+        "base64decode": true
+      }
+    ]
   }
 ]

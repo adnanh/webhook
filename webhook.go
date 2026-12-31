@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/tls"
 	"encoding/json"
 	"flag"
@@ -628,6 +629,16 @@ func handleHook(h *hook.Hook, r *hook.Request) (string, error) {
 	}
 
 	cmd.Env = append(os.Environ(), envs...)
+
+	if len(h.PassStdinToCommand) > 0 {
+		stdin, errors := h.ExtractCommandArgumentsForStdin(r)
+		for _, err := range errors {
+			log.Printf("[%s] error extracting command arguments for stdin: %s\n", r.ID, err)
+		}
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+	}
 
 	log.Printf("[%s] executing %s (%s) with arguments %q and environment %s using %s as cwd\n", r.ID, h.ExecuteCommand, cmd.Path, cmd.Args, envs, cmd.Dir)
 

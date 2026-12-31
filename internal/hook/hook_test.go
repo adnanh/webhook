@@ -1,6 +1,9 @@
 package hook
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"os"
 	"reflect"
@@ -724,5 +727,170 @@ func TestCompare(t *testing.T) {
 		if ok := compare(tt.a, tt.b); ok != tt.ok {
 			t.Errorf("compare failed for %q and %q: got %v\n", tt.a, tt.b, ok)
 		}
+	}
+}
+
+func TestHookExtractCommandArgumentsForStdin(t *testing.T) {
+	invalidUTF8 := []byte{0xff, 0xfe, 0x00, 0x01}
+	invalidUTF8B64 := base64.StdEncoding.EncodeToString(invalidUTF8)
+
+	tests := []struct {
+		desc       string
+		args       []Argument
+		headers    map[string]interface{}
+		query      map[string]interface{}
+		payload    map[string]interface{}
+		body       []byte
+		want       []byte
+		wantJSON   map[string]any
+		wantErrCnt int
+	}{
+		{
+			desc: "empty config",
+			want: nil,
+		},
+		{
+			desc:    "single entire-payload",
+			args:    []Argument{{Source: SourceEntirePayload}},
+			payload: map[string]interface{}{"foo": "bar"},
+			want:    []byte(`{"foo":"bar"}`),
+		},
+		{
+			desc: "single raw-request-body",
+			args: []Argument{{Source: SourceRawRequestBody}},
+			body: []byte("raw body\nline 2"),
+			want: []byte("raw body\nline 2"),
+		},
+		{
+			desc: "single base64 decoded string",
+			args: []Argument{{Source: SourceString, Name: "aGVsbG8=", Base64Decode: true}},
+			want: []byte("hello"),
+		},
+		{
+			desc: "single base64 decoded binary passes raw bytes",
+			args: []Argument{{Source: SourceString, Name: invalidUTF8B64, Base64Decode: true}},
+			want: invalidUTF8,
+		},
+		{
+			desc: "multiple arguments encoded as json without double-encoding entire sources",
+			args: []Argument{
+				{Source: SourcePayload, Name: "something"},
+				{Source: SourceString, Name: "blah blah", EnvName: "custom_key"},
+				{Source: SourceEntirePayload},
+				{Source: SourceEntireQuery},
+				{Source: SourceEntireHeaders},
+			},
+			headers: map[string]interface{}{"X-Test": "abc"},
+			payload: map[string]interface{}{"something": "val1", "nested": map[string]interface{}{"k": "v"}},
+			query:   map[string]interface{}{"q": "1"},
+			wantJSON: map[string]any{
+				"something":      "val1",
+				"custom_key":     "blah blah",
+				"entire-payload": map[string]any{"something": "val1", "nested": map[string]any{"k": "v"}},
+				"entire-query":   map[string]any{"q": "1"},
+				"entire-headers": map[string]any{"X-Test": "abc"},
+			},
+		},
+		{
+			desc:       "single missing argument",
+			args:       []Argument{{Source: SourcePayload, Name: "missing"}},
+			payload:    map[string]interface{}{"foo": "bar"},
+			want:       nil,
+			wantErrCnt: 1,
+		},
+		{
+			desc:       "invalid base64",
+			args:       []Argument{{Source: SourceString, Name: "!!!", Base64Decode: true}},
+			want:       nil,
+			wantErrCnt: 1,
+		},
+		{
+			desc: "duplicate stdin key returns error without overwriting",
+			args: []Argument{
+				{Source: SourceString, Name: "first", EnvName: "dup"},
+				{Source: SourceString, Name: "second", EnvName: "dup"},
+				{Source: SourceString, Name: "ok", EnvName: "other"},
+			},
+			wantJSON: map[string]any{
+				"dup":   "first",
+				"other": "ok",
+			},
+			wantErrCnt: 1,
+		},
+		{
+			desc: "duplicate stdin key via fallback name and source",
+			args: []Argument{
+				{Source: SourceEntirePayload},
+				{Source: SourceString, Name: "override", EnvName: "entire-payload"},
+			},
+			payload: map[string]interface{}{"foo": "bar"},
+			wantJSON: map[string]any{
+				"entire-payload": map[string]any{"foo": "bar"},
+			},
+			wantErrCnt: 1,
+		},
+		{
+			desc: "multi-entry base64decode producing invalid UTF-8 returns error",
+			args: []Argument{
+				{Source: SourceString, Name: invalidUTF8B64, EnvName: "bin", Base64Decode: true},
+				{Source: SourceString, Name: "ok", EnvName: "status"},
+			},
+			wantJSON: map[string]any{
+				"status": "ok",
+			},
+			wantErrCnt: 1,
+		},
+		{
+			desc: "multi-entry raw-request-body with invalid UTF-8 returns error",
+			args: []Argument{
+				{Source: SourceRawRequestBody},
+				{Source: SourceString, Name: "ok", EnvName: "status"},
+			},
+			body:       invalidUTF8,
+			wantJSON:   map[string]any{"status": "ok"},
+			wantErrCnt: 1,
+		},
+		{
+			desc: "multiple arguments with partial error",
+			args: []Argument{
+				{Source: SourcePayload, Name: "missing"},
+				{Source: SourceString, Name: "ok", EnvName: "status"},
+			},
+			payload:    map[string]interface{}{"foo": "bar"},
+			wantJSON:   map[string]any{"status": "ok"},
+			wantErrCnt: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.desc, func(t *testing.T) {
+			h := &Hook{PassStdinToCommand: tt.args}
+			r := &Request{
+				Headers: tt.headers,
+				Query:   tt.query,
+				Payload: tt.payload,
+				Body:    tt.body,
+			}
+			got, errs := h.ExtractCommandArgumentsForStdin(r)
+			if len(errs) != tt.wantErrCnt {
+				t.Fatalf("error count = %d (%v), want %d", len(errs), errs, tt.wantErrCnt)
+			}
+			if tt.wantJSON != nil {
+				if strings.Contains(string(got), "\ufffd") {
+					t.Fatalf("output contains replacement char: %q", got)
+				}
+				var decoded map[string]any
+				if err := json.Unmarshal(got, &decoded); err != nil {
+					t.Fatalf("unmarshal got %q: %v", got, err)
+				}
+				if !reflect.DeepEqual(decoded, tt.wantJSON) {
+					t.Fatalf("decoded = %#v, want %#v", decoded, tt.wantJSON)
+				}
+				return
+			}
+			if !bytes.Equal(got, tt.want) {
+				t.Fatalf("got = %#v, want %#v", got, tt.want)
+			}
+		})
 	}
 }
